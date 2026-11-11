@@ -1,0 +1,346 @@
+"""Build data/water-systems.js for the NM Small Water Systems Drought Tool: small community water systems, their wells, each
+well's own OSE record and metered pumping, and the water-level wells at and around each system.
+
+usage:  python tools/build_water_systems.py [--harvest ../OSE_Meter_Harvester/OSE_statewide] [--out data/water-systems.js] [--max-pop N]
+
+Every public water system in NMED's active source layers is included (all types and sizes); the page narrows the list to the
+project's scope (community systems of up to 3,300 people, EPA's very small and small classes) by default. --max-pop limits the file.
+
+Reads (live, all public):
+  NMED Drinking Water Bureau sources        community systems and their wells / springs (location, depth, static level)
+  OSE Waters-to-Wells well PODs (W2W)       well records near each source: owner, use, depth, screens, PLSS-located flag
+  OSE New Mexico Public Water Systems       service-area outlines (by PWS ID)
+  NMBGMR Collaborative Water Level Network  OSE well ID of each network well (links an OSE record to a water-level well by ID)
+  NM Unified Water Data API (Weaver)        every water-level well (summary) and its trend; the page fetches readings live
+Reads (from the meter harvester, run on your own computer because OSE blocks cloud servers):
+  annual_diversion_by_pod.csv               metered pumping per POD per OSE accounting year (diversion meters only)
+  perforations.csv                          screen intervals per POD (fills W2W gaps)
+
+How a source is matched to its own OSE well record (see MATCH_M, CONFIRM_M, the depth test):
+  1. an OSE record within MATCH_M (5 m): the same well by location
+  2. else an OSE record within CONFIRM_M (250 m) whose owner names the system AND whose well depth agrees with NMED's
+     (within 5 ft or 5 %): the same well, with the two agencies' coordinates apart (many OSE records are located by PLSS section)
+  3. anything else nearby is listed as an unconfirmed candidate; the page lets you accept or reject it
+Tested on all small community systems: pairs within 5 m agree on owner and depth 48 % of the time and on neither only 6 %;
+past 25 m distance alone mostly finds other wells; owner and depth both agreeing by chance happens for 1 % of pairs 250-500 m apart.
+"""
+import argparse, csv, datetime, json, math, os, re, sys, time, urllib.parse, urllib.request
+
+MATCH_M = 5          # distance alone
+CONFIRM_M = 250      # with owner name and well depth both agreeing
+CAND_M = 250         # unconfirmed candidates listed up to this distance
+CAND_N = 5
+OWN_M = 5            # a water-level well this close to a source is that source
+NEAR_MI = 5          # nearby water-level wells kept per system (the page offers 1-5 mi)
+NEAR_N = 40
+MAX_MB = 15           # upper limit for the data file (GitHub Pages and loading from disk)
+WEAVER = 'https://die-pygeoapi-95715287188.us-central1.run.app/collections'
+NMED = 'https://mercator.env.nm.gov/server/rest/services/dwb/drinking_water_sources/FeatureServer'
+W2W = 'https://gis.ose.nm.gov/server_s/rest/services/PODS/W2W_Well_PODs/MapServer/0/query'
+OSE_PWS = 'https://services2.arcgis.com/qXZbWTdPDbTjl7Dy/arcgis/rest/services/New_Mexico_Public_Water_Systems/FeatureServer/0/query'
+CWLN = 'https://maps.nmt.edu/server/rest/services/Water/Water_Resources/MapServer/13/query'
+MDW_RE = re.compile(r'\b(MDWCA|MDWA|MDWUA|MDWC|MDW|MUTUAL|WUA|DWCA|MDWSA|MDWCSWA)\b|MUTUAL DOMESTIC', re.I)
+STOP = set('MDWCA MUTUAL DOMESTIC WATER CONSUMERS CONSUMER ASSOCIATION ASSN AND SEWAGE WORKS MDWA MDWUA INC THE MDWC WUA DWCA SYSTEM SYSTEMS '
+           'COMMUNITY COMPANY UTILITY UTILITIES CORP CITY TOWN VILLAGE COUNTY ESTATES PARK SUBDIVISION SERVICE SERVICES ASSOC CORPORATION '
+           'DISTRICT ACRES HOMEOWNERS USERS COOP COOPERATIVE AUTHORITY REGIONAL NEW MEXICO SANITATION'.split())
+
+
+def get_json(url, params=None, data=None, tries=4):
+    for t in range(tries):
+        try:
+            if data is not None:
+                req = urllib.request.Request(url, data=urllib.parse.urlencode(data).encode(), method='POST')
+            else:
+                req = urllib.request.Request(url + ('?' + urllib.parse.urlencode(params) if params else ''))
+            with urllib.request.urlopen(req, timeout=180) as r:
+                j = json.load(r)
+            if isinstance(j, dict) and j.get('error'):
+                raise RuntimeError(j['error'])
+            return j
+        except Exception as e:
+            if t == tries - 1:
+                raise
+            print('  retry', url.split('/')[2], e, file=sys.stderr); time.sleep(3 * (t + 1))
+
+
+def query_all(url, where, fields, geom=False, out_sr=4326, page=1000):
+    out, off = [], 0
+    while True:
+        j = get_json(url, {'where': where, 'outFields': fields, 'returnGeometry': 'true' if geom else 'false', 'outSR': out_sr,
+                           'resultOffset': off, 'resultRecordCount': page, 'orderByFields': 'OBJECTID', 'f': 'json'})
+        fs = j.get('features', []); out += fs
+        if not fs or (not j.get('exceededTransferLimit') and len(fs) < page):
+            return out
+        off += len(fs)
+
+
+def metres(lat1, lon1, lat2, lon2):
+    c = math.cos(math.radians((lat1 + lat2) / 2))
+    return math.hypot((lon2 - lon1) * 111320 * c, (lat2 - lat1) * 110570)
+
+
+def tokens(s, stop=STOP):
+    return {t for t in re.findall(r'[A-Z]+', str(s or '').upper()) if t not in stop and len(t) > 3}
+
+
+def num(v):
+    try:
+        x = float(v)
+        return x if math.isfinite(x) else None
+    except (TypeError, ValueError):
+        return None
+
+
+def depth_agrees(a, b):
+    return a is not None and b is not None and a > 0 and b > 0 and abs(a - b) <= max(5.0, 0.05 * a)
+
+
+def simplify(pts, tol):
+    """Douglas-Peucker on one ring of [lon, lat]. A closed ring is split at its point farthest from the start (measured from a
+    line whose two ends are the same point, every distance would be zero and the whole ring would be dropped)."""
+    if len(pts) < 4:
+        return pts
+    if pts[0] == pts[-1]:
+        m = max(range(len(pts)), key=lambda i: (pts[i][0] - pts[0][0]) ** 2 + (pts[i][1] - pts[0][1]) ** 2)
+        if 0 < m < len(pts) - 1:
+            return simplify(pts[:m + 1], tol) + simplify(pts[m:], tol)[1:]
+        return pts
+    keep = [False] * len(pts); keep[0] = keep[-1] = True; stack = [(0, len(pts) - 1)]
+    while stack:
+        a, b = stack.pop(); (x1, y1), (x2, y2) = pts[a], pts[b]; dmax, imax = 0, None
+        for i in range(a + 1, b):
+            x0, y0 = pts[i]; dx, dy = x2 - x1, y2 - y1
+            d = abs(dy * x0 - dx * y0 + x2 * y1 - y2 * x1) / (math.hypot(dx, dy) or 1e-12)
+            if d > dmax: dmax, imax = d, i
+        if imax is not None and dmax > tol:
+            keep[imax] = True; stack += [(a, imax), (imax, b)]
+    return [p for p, k in zip(pts, keep) if k]
+
+
+def main():
+    here = os.path.dirname(os.path.abspath(__file__))
+    ap = argparse.ArgumentParser()
+    ap.add_argument('--harvest', default=os.path.join(here, '..', '..', 'OSE_Meter_Harvester', 'OSE_statewide'))
+    ap.add_argument('--out', default=os.path.join(here, '..', 'data', 'water-systems.js'))
+    ap.add_argument('--max-pop', type=int, default=None, help='leave out systems serving more people (default: keep all)')
+    ap.add_argument('--drought', default=os.path.join(here, '..', '..', 'drought_vs_groundwater', 'site'), help="the Drought vs Groundwater dashboard's site folder (Drought Monitor history)")
+    a = ap.parse_args()
+
+    print('NMED community water system sources…')
+    # layers: 1 active groundwater sources, 0 active surface-water sources (inactive sources, layer 2, are left out)
+    feats = []
+    for lyr in (1, 0):
+        try:
+            feats += [dict(f['attributes'], _layer=lyr) for f in query_all(f'{NMED}/{lyr}/query', '1=1', '*')]
+        except Exception as e:
+            print('  layer', lyr, 'failed:', e, file=sys.stderr)
+    feats = [f for f in feats if (a.max_pop is None or (f.get('D_POPULATION_COUNT') or 0) <= a.max_pop) and f.get('LAT') and f.get('LON')]
+    systems = {}
+    for f in feats:
+        sid = f['NUMBER0']
+        s = systems.setdefault(sid, {'id': sid, 'name': (f.get('SYSTEM_NAME') or '').strip(), 'county': (f.get('D_PRIN_CNTY_SVD_NM') or '').title(),
+                                     'city': (f.get('D_PRIN_CITY_SVD_NM') or '').title(), 'pop': int(f.get('D_POPULATION_COUNT') or 0),
+                                     'store_gal': num(f.get('D_TTL_STOR_CAP_MSR')), 'prim': f.get('D_FED_PRIM_SRC_CD') or '', 'type': f.get('D_PWS_FED_TYPE_CD') or '',
+                                     'office': (f.get('OFFICE') or '').title(), 'wells': []})
+        s['wells'].append({'name': (f.get('FACILITY_NAME') or '').strip(), 'fid': f.get('ST_ASGN_IDENT_CD') or '', 'type': f.get('FACILITY_TYPE') or '',
+                           'water': f.get('WATER_TYPE_CODE') or '', 'avail': f.get('AVAILABILITY_CODE') or '',
+                           'lat': round(f['LAT'], 6), 'lon': round(f['LON'], 6), 'depth': num(f.get('DEPTH_OF_WELL')),
+                           'swl': num(f.get('STATIC_WATER_LEVEL')), 'swl_date': datetime.datetime.fromtimestamp(f["DATA_COLLECTION_DT"] / 1000, datetime.timezone.utc).date().isoformat() if f.get('DATA_COLLECTION_DT') else ''})
+    for s in systems.values():
+        s['mdw'] = bool(MDW_RE.search(s['name']))
+        # EPA size classes by population served
+        p = s['pop']; s['size'] = 'very small' if p <= 500 else 'small' if p <= 3300 else 'medium' if p <= 10000 else 'large' if p <= 100000 else 'very large'
+    print(f'  {len(systems)} systems ({sum(s["mdw"] for s in systems.values())} mutual domestic), {sum(len(s["wells"]) for s in systems.values())} sources')
+
+    # ---- OSE W2W well PODs within CAND_M of every source
+    print('OSE W2W well records near each source…')
+    allw = [(s, w) for s in systems.values() for w in s['wells']]
+    pods = {}
+    for i in range(0, len(allw), 50):
+        batch = allw[i:i + 50]
+        body = {'geometry': json.dumps({'points': [[w['lon'], w['lat']] for _, w in batch], 'spatialReference': {'wkid': 4326}}),
+                'geometryType': 'esriGeometryMultipoint', 'inSR': 4326, 'distance': CAND_M, 'units': 'esriSRUnit_Meter',
+                'spatialRel': 'esriSpatialRelIntersects', 'outFields': 'POD,Use,WellDepth_ft,PERF_Top_fbgs,PERF_Bot_fbgs,PERF,DTW_Initial_ft,SWL,FinishYear,PODStatus,Metered,PLSS_Located,Owners,Total_POD_Div_AFY,EstimatedYield_GPM,Scanned_WellLog_Link',
+                'returnGeometry': 'true', 'outSR': 4326, 'orderByFields': 'OBJECTID', 'f': 'json'}
+        off = 0
+        while True:
+            body['resultOffset'] = off; j = get_json(W2W, data=body); fs = j.get('features', [])
+            for f in fs:
+                at, g = f['attributes'], f.get('geometry') or {}
+                if at.get('POD') and g.get('x') is not None:
+                    pods[at['POD']] = dict(at, lon=g['x'], lat=g['y'])
+            if not j.get('exceededTransferLimit') or not fs: break
+            off += len(fs)
+        print(f'  {min(i + 50, len(allw))}/{len(allw)} sources, {len(pods)} records', end='\r')
+    print()
+
+    # ---- harvester: pumping and screens
+    pump, perf = {}, {}
+    fa = os.path.join(a.harvest, 'annual_diversion_by_pod.csv')
+    if os.path.exists(fa):
+        with open(fa, newline='', encoding='utf-8') as fh:
+            for r in csv.DictReader(fh):
+                if r['pod_file'] in pods:
+                    v = num(r['diversion_af'])
+                    if v is not None and r['year']: pump.setdefault(r['pod_file'], {})[int(float(r['year']))] = round(v, 3)
+    else:
+        print('  no harvest found at', fa, '(pumping left out)', file=sys.stderr)
+    fp = os.path.join(a.harvest, 'perforations.csv')
+    if os.path.exists(fp):
+        with open(fp, newline='', encoding='utf-8') as fh:
+            for r in csv.DictReader(fh):
+                if r['pod_file'] in pods and num(r['top_ft']) is not None:
+                    perf.setdefault(r['pod_file'], []).append([num(r['top_ft']), num(r['bottom_ft'])])
+    harvest_through = max((y for d in pump.values() for y in d), default=None)
+
+    # ---- NMBGMR network wells by OSE well ID
+    cw = {}
+    try:
+        for f in query_all(CWLN, '1=1', 'PointID,OSEWellID'):
+            k = str(f['attributes'].get('OSEWellID') or '').strip().upper()
+            if k and k not in ('X', 'NONE', 'NA'): cw.setdefault(k, []).append(f['attributes']['PointID'])
+    except Exception as e:
+        print('  NMBGMR network failed:', e, file=sys.stderr)
+
+    def pod_out(p, d, how):
+        pid = p['POD']; sc = perf.get(pid)
+        top = num(p.get('PERF_Top_fbgs')); bot = num(p.get('PERF_Bot_fbgs'))
+        if sc:
+            sc = sorted(sc); top = top if top else sc[0][0]; bot = bot if bot else max(x[1] or 0 for x in sc) or None
+        o = {'pod': pid, 'm': round(d, 1), 'how': how, 'use': p.get('Use') or '', 'owner': (p.get('Owners') or '').strip(),
+             'depth': num(p.get('WellDepth_ft')), 'ptop': top if top and top > 0 else None, 'pbot': bot if bot and bot > 0 else None,
+             'dtw0': num(p.get('DTW_Initial_ft')), 'swl': num(p.get('SWL')), 'year': p.get('FinishYear'), 'status': p.get('PODStatus') or '',
+             'plss': p.get('PLSS_Located') == 1, 'metered': p.get('Metered') == 1, 'yield_gpm': num(p.get('EstimatedYield_GPM')),
+             'log': p.get('Scanned_WellLog_Link') or ''}
+        if sc: o['screens'] = sc
+        if pid in pump: o['pump'] = sorted(pump[pid].items())
+        if pid.upper() in cw: o['nmbgmr'] = cw[pid.upper()]
+        return {k: v for k, v in o.items() if v not in (None, '', [], False) or k in ('m', 'how')}
+
+    # ---- match
+    plist = list(pods.values()); n_match = {'5 m': 0, 'owner and depth': 0}
+    for s in systems.values():
+        toks = tokens(s['name'])
+        used = set()
+        for w in s['wells']:
+            near = sorted(((metres(w['lat'], w['lon'], p['lat'], p['lon']), p) for p in plist
+                           if abs(p['lat'] - w['lat']) < 0.003 and abs(p['lon'] - w['lon']) < 0.004), key=lambda t: t[0])
+            near = [(d, p) for d, p in near if d <= CAND_M]
+            best, how = None, None
+            close = [(d, p) for d, p in near if d <= MATCH_M]
+            if close:   # several records at one spot (replacement wells): the one whose depth agrees, else the nearest
+                agree = [(d, p) for d, p in close if depth_agrees(w['depth'], num(p.get('WellDepth_ft')))]
+                best, how = (agree or close)[0], '5 m'
+            else:
+                ok = [(d, p) for d, p in near if d <= CONFIRM_M and toks & tokens(p.get('Owners'), set())
+                      and depth_agrees(w['depth'], num(p.get('WellDepth_ft'))) and p['POD'] not in used]
+                if ok: best, how = ok[0], 'owner and depth'
+            if best:
+                w['ose'] = pod_out(best[1], best[0], how); used.add(best[1]['POD']); n_match[how] += 1
+            cands = []
+            for d, p in near:
+                if best and p['POD'] == best[1]['POD']: continue
+                c = pod_out(p, d, 'candidate')
+                c['owner_match'] = bool(toks & tokens(p.get('Owners'), set()))
+                c['depth_match'] = depth_agrees(w['depth'], num(p.get('WellDepth_ft')))
+                cands.append(c)
+            # most plausible first: owner and depth, then either, then distance
+            cands.sort(key=lambda c: (-(c['owner_match'] + c['depth_match']), c['m']))
+            if cands: w['cand'] = cands[:CAND_N]
+
+    # ---- water-level wells (Weaver): the system's own (within OWN_M of a source, or the NMBGMR network well with the source's
+    # OSE well ID) and nearby wells within NEAR_MI miles
+    print('Water-level wells (NM Unified Water Data API)…')
+    def weaver_all(coll, props):
+        out, off = [], 0
+        while True:
+            j = get_json(f'{WEAVER}/{coll}/items', {'f': 'json', 'limit': 10000, 'offset': off, 'properties': props})
+            fs = j.get('features', []); out += fs
+            if len(fs) < 10000: return out
+            off += len(fs)
+    wls = weaver_all('nm_waterlevels_summary', 'source,id,name,well_depth,nrecords,earliest_date,latest_date')
+    trends = {}
+    try:
+        for f in weaver_all('nm_waterlevel_trends', 'source,id,slope_per_year,trend_category,mk_p_value,first_observation_datetime,last_observation_datetime'):
+            p = f['properties']; trends[(p['source'], str(p['id']))] = p
+    except Exception as e:
+        print('  trends failed:', e, file=sys.stderr)
+    WL, wl_idx, grid = [], {}, {}
+    for f in wls:
+        p, g = f['properties'], f.get('geometry') or {}
+        if g.get('type') != 'Point' or not p.get('nrecords'): continue
+        lon, lat = g['coordinates'][:2]
+        k = (p['source'], str(p['id']))
+        if k in wl_idx: continue
+        t = trends.get(k) or {}
+        row = [p['source'], str(p['id']), p.get('name') or str(p['id']), round(lat, 6), round(lon, 6), num(p.get('well_depth')), p.get('nrecords') or 0,
+               (p.get('earliest_date') or '')[:10], (p.get('latest_date') or '')[:10],
+               None if t.get('slope_per_year') is None else round(t['slope_per_year'], 3), t.get('trend_category') or '', None if t.get('mk_p_value') is None else round(t['mk_p_value'], 4)]
+        wl_idx[k] = len(WL); WL.append(row)
+        grid.setdefault((int(lat * 20), int(lon * 20)), []).append(wl_idx[k])
+    by_nm_name = {WL[i][2].upper(): i for i in range(len(WL)) if WL[i][0] == 'NMBGMR'}
+    def wl_near(lat, lon, m):
+        cy, cx, out = int(lat * 20), int(lon * 20), []
+        r = int(m / 5000) + 1
+        for y in range(cy - r, cy + r + 1):
+            for x in range(cx - r, cx + r + 1):
+                for i in grid.get((y, x), []):
+                    d = metres(lat, lon, WL[i][3], WL[i][4])
+                    if d <= m: out.append((d, i))
+        return out
+    used_wl = set()
+    for s in systems.values():
+        own, near = {}, {}
+        for wi, w in enumerate(s['wells']):
+            for d, i in wl_near(w['lat'], w['lon'], NEAR_MI * 1609.344):
+                if d <= OWN_M:
+                    if i not in own or d < own[i][1]: own[i] = [i, round(d, 1), f'within {OWN_M} m', wi]
+                elif i not in near or d < near[i][1]: near[i] = [i, round(d)]
+            o = w.get('ose')
+            for pid in (o or {}).get('nmbgmr', []):
+                i = by_nm_name.get(str(pid).upper())
+                if i is not None and i not in own:
+                    own[i] = [i, round(metres(w['lat'], w['lon'], WL[i][3], WL[i][4]), 1), 'OSE well ID ' + o['pod'], wi]
+        for i in own: near.pop(i, None)
+        s['own'] = sorted(own.values(), key=lambda r: WL[r[0]][8], reverse=True)
+        s['near'] = sorted(near.values(), key=lambda r: r[1])[:NEAR_N]
+        used_wl.update(r[0] for r in s['own']); used_wl.update(r[0] for r in s['near'])
+    # keep only the wells the systems refer to, renumbered
+    keep = sorted(used_wl); remap = {o: n for n, o in enumerate(keep)}
+    for s in systems.values():
+        for r in s['own'] + s['near']: r[0] = remap[r[0]]
+    WL = [WL[i] for i in keep]
+    print(f'  {len(wls)} wells in the API, {len(WL)} at or within {NEAR_MI} mi of a system')
+
+    # ---- service areas
+    print('OSE service-area outlines…')
+    try:
+        for f in query_all(OSE_PWS, '1=1', 'Water_System_ID,PublicSystemName,Sys_Type,Polygon_Basis', geom=True, page=200):
+            sid = (f['attributes'].get('Water_System_ID') or '').strip()
+            if sid in systems and f.get('geometry'):
+                rings = [simplify([[round(x, 5), round(y, 5)] for x, y in r], 0.00015) for r in f['geometry']['rings']]
+                systems[sid]['area'] = [r for r in rings if len(r) >= 4]
+                systems[sid]['area_basis'] = f['attributes'].get('Polygon_Basis') or ''
+    except Exception as e:
+        print('  service areas failed:', e, file=sys.stderr)
+
+    out = {'gen': datetime.date.today().isoformat(), 'harvest_through': harvest_through,
+           'wl_cols': ['source', 'id', 'name', 'lat', 'lon', 'well_depth_ft', 'readings', 'first', 'last', 'trend_ft_per_yr', 'trend_category', 'mk_p'], 'wl': WL,
+           'rules': {'match_m': MATCH_M, 'confirm_m': CONFIRM_M, 'cand_m': CAND_M, 'depth': 'within 5 ft or 5 %', 'max_pop': a.max_pop, 'scope_pop': 3300, 'own_m': OWN_M, 'near_mi': NEAR_MI},
+           'systems': sorted(systems.values(), key=lambda s: s['name'])}
+    js = json.dumps(out, separators=(',', ':'), ensure_ascii=False)
+    with open(a.out, 'w', encoding='utf-8') as fh:
+        fh.write('/* generated by tools/build_water_systems.py - do not edit */\n(window.SWS_DATA = window.SWS_DATA || {})["systems"] = ' + js + ';\n')
+    nw = sum(len(s['wells']) for s in systems.values())
+    # Drought Monitor history and each system's county and HUC-10 (tools/build_drought.py)
+    if os.path.abspath(os.path.dirname(a.out)) == os.path.abspath(os.path.join(here, '..', 'data')):
+        sys.path.insert(0, here); import build_drought; build_drought.run(os.path.join(here, '..'), a.drought)
+    mb = os.path.getsize(a.out) / 1e6
+    if mb > MAX_MB:
+        print(f'WARNING: {a.out} is {mb:.1f} MB, over the {MAX_MB} MB limit. Use --max-pop to leave out larger systems, or lower NEAR_N.', file=sys.stderr)
+    print(f'wrote {a.out}: {len(systems)} systems, {nw} sources; matched {n_match["5 m"]} within {MATCH_M} m and {n_match["owner and depth"]} by owner and depth; '
+          f'{sum(1 for s in systems.values() for w in s["wells"] if w.get("ose", {}).get("pump"))} with metered pumping; {len(js) / 1e6:.2f} MB')
+
+
+if __name__ == '__main__':
+    main()

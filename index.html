@@ -1,0 +1,118 @@
+<!DOCTYPE html>
+<html lang="en" data-theme="light">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>NM Small Water Systems Drought Tool</title>
+<link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.css">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Spectral:ital,wght@0,400;0,500;0,600;0,700;1,400&family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="css/style.css">
+</head>
+<body>
+
+<div id="topbar">
+  <div id="brand">
+    <span class="mark">Small Water Systems Drought Tool</span>
+    <span class="sub">NM public water systems · small community focus · monitoring · pumping · drought triggers</span>
+  </div>
+  <div class="spacer"></div>
+  <div class="pill" id="pill-data">Loading…</div>
+  <div class="pill" id="pill-dm" title="U.S. Drought Monitor map used for the drought column">Drought Monitor: loading…</div>
+  <button class="btn small" id="btn-link" title="Copy a link to this view: the selected system and the list settings">Copy link</button>
+  <button class="btn small" id="btn-reset" title="Reset the list settings, panel sizes and map layers (your candidates, matches and triggers are kept)">Reset</button>
+  <button class="icon" id="theme-toggle" title="Switch light / dark" aria-label="Switch light or dark theme">◐</button>
+  <button class="icon" id="help-toggle" title="How the tool works and where the data comes from" aria-label="Help">?</button>
+</div>
+
+<div id="body">
+  <aside id="side">
+    <div id="side-resize" title="Drag to resize; double-click to reset"></div>
+    <div id="side-top">
+      <p class="hint">Each system's wells, their own OSE well records and metered pumping, the water-level monitoring at and around it, and this week's drought category. Click a system for its water levels, drought triggers and a printable summary.</p>
+      <input type="search" class="field" id="q" placeholder="Search by name, PWS ID, city or county" autocomplete="off">
+      <div class="frow"><div class="seg" id="kind"><button type="button" data-k="mdw" class="active" title="Mutual domestic associations: community systems of up to 3,300 people">Mutual domestic</button><button type="button" data-k="small" title="Community systems of up to 3,300 people (EPA very small and small): the project's scope">Small community</button><button type="button" data-k="all" title="Every public water system in NMED's source layers: all types and sizes">All systems</button></div></div>
+      <div class="frow">
+        <select class="field" id="f-size" title="EPA size classes by population served"><option value="">Any size</option><option value="very small">Very small (25–500 people)</option><option value="small">Small (501–3,300)</option><option value="medium">Medium (3,301–10,000)</option><option value="large">Large (10,001–100,000)</option><option value="very large">Very large (over 100,000)</option></select>
+        <select class="field" id="f-type" title="Federal system type"><option value="">Any type</option><option value="C">Community</option><option value="NTNC">Non-transient non-community</option><option value="NC">Transient non-community</option></select>
+      </div>
+      <div class="frow">
+        <select class="field" id="f-county"><option value="">All counties</option></select>
+      </div>
+      <div class="frow"><label>Nearby well: within <select class="mini" id="f-radius"><option value="1">1 mi</option><option value="2">2 mi</option><option value="3">3 mi</option><option value="5">5 mi</option></select>
+        measured since <select class="mini" id="f-since"><option>2010</option><option>2015</option><option>2020</option><option>2023</option><option>2025</option></select></label></div>
+      <div class="frow"><label><input type="checkbox" id="f-gap"> Only systems with a monitoring gap</label><label><input type="checkbox" id="f-cand"> Only candidates <span id="cand-n" class="hint"></span></label></div>
+    </div>
+    <div id="count"></div>
+    <div id="table-wrap"><table class="list" id="list"><thead></thead><tbody></tbody></table></div>
+    <div class="side-foot"><button class="btn" type="button" id="csv-list" title="The systems listed, with every column">Screening table (CSV)</button><button class="btn" type="button" id="csv-matches" title="Every source of the systems listed, its OSE well record, how it was matched and your choices">Well matches (CSV)</button></div>
+  </aside>
+  <main id="main">
+    <div id="mapwrap">
+      <div id="map"></div>
+      <div id="map-ctl">
+        <select id="basemap" aria-label="Basemap" title="Basemap"><option value="topo">Topographic</option><option value="light">Light gray</option><option value="imagery">Imagery</option></select>
+        <button class="btn small" id="btn-bigmap" title="Give the map more room">Enlarge map</button>
+        <button class="btn small" id="btn-hidemap" title="Hide the map to give the system page the whole height">Hide map</button>
+      </div>
+    </div>
+    <div id="split" title="Drag to resize the map; double-click to reset"><span></span></div>
+    <button class="btn small hidden" id="btn-showmap">Show map</button>
+    <div id="detail"><div class="empty"><b>Choose a system</b> in the list or on the map.<br>Its page shows its wells and their OSE records, water levels against the normal range for the time of year,<br>drought triggers and the current status, metered pumping, and a summary to print for hazard-mitigation planning.</div></div>
+  </main>
+</div>
+
+<div class="modal hidden" id="help-modal" role="dialog" aria-modal="true" aria-labelledby="help-title">
+  <div class="modal-card">
+    <div class="modal-head"><h3 id="help-title">How the tool works</h3><div class="spacer"></div><button class="xbtn" id="help-close" aria-label="Close">✕</button></div>
+    <div id="help-body">
+      <p>Built for <i>Enhancing drought resilience of small community drinking water systems in New Mexico</i> (NMBGMR, 2026–27): which small and very small community systems have water-level monitoring, how much they pump, and how their water levels compare with normal, with drought triggers set per system and a summary to print for hazard-mitigation plans.</p>
+      <h4>Data</h4>
+      <ul>
+        <li><b>Systems and sources:</b> every public water system in NMED Drinking Water Bureau's active source layers (all types and sizes). Population, storage and well depth are NMED's. The list starts with the project's scope: community systems of up to 3,300 people, EPA's <i>very small</i> (25–500) and <i>small</i> (501–3,300) classes used in NMED's annual compliance report. <b>Small community</b> and <b>All systems</b> widen it; the size and type lists narrow it.</li>
+        <li><b>All systems on the map:</b> the switch in the map legend draws every system, not only those listed, and any of them can be clicked to open its page.</li>
+        <li><b>Candidates:</b> <b>Add to candidates</b> on a system's page marks it (★ in the list) for the project's shortlist; <b>Only candidates</b> lists them and the screening CSV carries a candidate column. Marks are kept in this browser. The printed summary works as a data review for the system's operator.</li>
+        <li><b>A source's own OSE well record</b> (OSE Waters-to-Wells): an OSE record within 5 m of NMED's location, or within 250 m when the OSE owner names the system <i>and</i> the well depths agree (within 5 ft or 5%). The two agencies often place the same well tens of metres apart (many OSE records are located only by PLSS section), while past about 25 m distance alone usually finds another well: across all small community systems, owner and depth agreed for 48% of pairs within 5 m, 15% at 50–100 m and 1% at 250–500 m. Other records nearby are listed as unconfirmed; <b>This is the well</b> and <b>Not this well</b> record your choice in this browser, and <b>Well matches (CSV)</b> lists everything.</li>
+        <li><b>Metered pumping:</b> diversion-meter totals by OSE accounting year, harvested from the State Engineer's NMWRRS reports, for matched records only. A system with unmatched or unmetered sources pumps more than shown. Gallons per person per day uses NMED's population.</li>
+        <li><b>Water-level wells</b> (NM Unified Water Data API): a well within 5 m of a source, or the NMBGMR network well whose OSE well ID is the source's record, is the system's <i>own</i>. Others within the chosen radius are <i>nearby</i> wells: they show the aquifer around the system, not its pumping well. With neither measured since the chosen year, the system has a <b>monitoring gap</b>. Readings are fetched live from the API when you open a well; the list of wells comes with the data file.</li>
+        <li><b>Drought:</b> this week's U.S. Drought Monitor category at the system (NDMC, USDA, NOAA), fetched live.</li>
+      </ul>
+      <h4>Status and triggers</h4>
+      <ul>
+        <li><b>Level against the well's history:</b> the latest monthly value is compared with the same well's readings over the baseline years. When at least 9 of the 12 calendar months have 5 readings in their three-month window (the month and its neighbours), the comparison is with the same time of year; otherwise with the whole record. <i>Watch</i> beyond the 75th percentile of depth, <i>warning</i> beyond the 90th, <i>emergency</i> deeper than any baseline reading. The latest reading is not part of its own baseline.</li>
+        <li><b>Water above the pump</b> (the system's own well only): the pump intake depth you enter, or until then the top of the OSE screen, minus the depth to water, against 50 / 25 / 10 ft.</li>
+        <li>The status is the more severe of the two. A latest reading more than two years old gives no current status. All values are starting points to set with each system's operator; they are kept in this browser per system and printed with the summary.</li>
+        <li><b>Pumped readings:</b> readings qualified as pumping or otherwise affected, and readings more than 25 ft below the well's usual winter level (Nov–Mar, five years around), are left out unless you turn that off.</li>
+      </ul>
+      <h4>Precipitation and the drought indicator</h4>
+      <ul>
+        <li>From the Drought vs Groundwater Level Dashboard. Yearly PRISM precipitation (4 km grid, through RCC-ACIS, live) at the middle of the system's sources, in calendar or water years.</li>
+        <li>The chosen well's yearly median level is compared with precipitation summed over the last 1 to 15 years, both as standardized indices; the best period is how much of the past the well "remembers". The drought indicator puts the latest period's precipitation against every such period since 1895.</li>
+      </ul>
+      <h4>Drought Monitor history</h4>
+      <ul>
+        <li>Weekly share of the system's HUC-10, county or New Mexico in each category since 2000, stored with the tool (county and state figures from the Drought Monitor; HUC-10 figures computed from its weekly maps for the Drought vs Groundwater dashboard). The weeks when at least half the area was in moderate drought or worse are shaded on the hydrograph.</li>
+      </ul>
+      <h4>Using the page</h4>
+      <ul>
+        <li><b>Panels:</b> drag the edge of the list, or the bar under the map, to resize them; double-click a handle to reset it. <b>Enlarge map</b> and <b>Hide map</b> are at the map's top right. Sizes are remembered.</li>
+        <li><b>Map:</b> basemap at the top right; the legend (click its title to fold it) turns on every system, service areas, water-level wells, this week's Drought Monitor, counties and HUC-8 subbasins.</li>
+        <li><b>List:</b> click a column to sort; with a row selected, the up and down arrow keys move through the systems.</li>
+        <li><b>Charts:</b> the time charts line up and share one hover line; each has a PNG button and a CSV of its figures. Each card has a "How to read this" note.</li>
+        <li><b>Copy link</b> copies a link to the selected system with the list settings. <b>Reset</b> puts the list, panels and map back to their defaults and keeps your candidates, matches, intake depths and triggers.</li>
+      </ul>
+      <h4>Updating</h4>
+      <p>Rebuild <code>data/water-systems.js</code> after the OSE meter harvest: <code>python tools/build_water_systems.py</code>. It also rebuilds <code>data/usdm.js</code> from the Drought vs Groundwater dashboard's stored Drought Monitor figures (refresh those first with its own tools). See README.</p>
+    </div>
+  </div>
+</div>
+<div id="toast"></div>
+
+<script src="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/Chart.js/4.5.1/chart.umd.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/pako/2.1.0/pako.min.js"></script>
+<script src="data/water-systems.js"></script>
+<script src="data/usdm.js"></script>
+<script src="js/app.js"></script>
+</body>
+</html>
