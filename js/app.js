@@ -33,6 +33,13 @@ function pct(sorted, q){ if(!sorted.length) return NaN; const p = (sorted.length
 function theilSen(x, y){ const sl = []; for(let i = 0; i < x.length; i++) for(let j = i + 1; j < x.length; j++) if(x[j] !== x[i]) sl.push((y[j] - y[i]) / (x[j] - x[i])); return sl.length ? median(sl) : NaN; }
 function pointInRing(x, y, ring){ let c = false; for(let i = 0, j = ring.length - 1; i < ring.length; j = i++){ const xi = ring[i][0], yi = ring[i][1], xj = ring[j][0], yj = ring[j][1]; if(((yi > y) !== (yj > y)) && (x < (xj - xi) * (y - yi) / (yj - yi) + xi)) c = !c; } return c; }
 function bbox(r){ let a = Infinity, b = Infinity, c = -Infinity, d = -Infinity; for(const p of r){ if(p[0] < a) a = p[0]; if(p[0] > c) c = p[0]; if(p[1] < b) b = p[1]; if(p[1] > d) d = p[1]; } return [a, b, c, d]; }
+// today as a decimal year, and a time axis with whole-year ticks (shared by every time chart, so they line up)
+function nowDec(){ const d = new Date(), y = d.getFullYear(); return y + (d - new Date(y, 0, 1)) / (new Date(y + 1, 0, 1) - new Date(y, 0, 1)); }
+function timeAxis(min, max, narrow){
+  const span = (max - min) * (narrow ? 2.2 : 1), step = span <= 12 ? 1 : span <= 30 ? 2 : span <= 70 ? 5 : span <= 140 ? 10 : 20, muted = cssv('--muted');
+  return {type: 'linear', min, max, grid: {color: 'rgba(125,136,115,.2)'},
+    ticks: {color: muted, maxRotation: 0, autoSkip: false, stepSize: step, callback: v => { const r = Math.round(v); return Math.abs(v - r) < 1e-6 && r % step === 0 ? String(r) : ''; }}};
+}
 const decLabel = v => { const y = Math.floor(v), m = Math.min(11, Math.floor((v - y) * 12)); return ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'][m] + ' ' + y; };
 function downloadCsv(name, rows){
   const csv = rows.map(r => r.map(v => { if(v == null) return ''; let s = String(v); if(typeof v !== 'number' && /^[=+\-@\t\r]/.test(s) && !/^[-+]?\d/.test(s)) s = "'" + s; return /[",\n]/.test(s) ? '"' + s.replace(/"/g, '""') + '"' : s; }).join(',')).join('\n');
@@ -208,9 +215,16 @@ function buildMap(){
   lg.innerHTML = `<div class="lg-head" role="button" tabindex="0" aria-expanded="${!lg.classList.contains('collapsed')}"><span>Legend and layers</span><b>${lg.classList.contains('collapsed') ? '▸' : '▾'}</b></div>
     <div class="lg-body">
       <div><i style="background:var(--accent)"></i>own water-level well</div><div><i style="background:var(--rise)"></i>nearby well only</div><div><i style="background:var(--warn)"></i>monitoring gap</div>
-      <div class="lg-other"><i style="background:var(--surface-1);border:1.5px solid var(--muted)"></i>not in the list</div>
+      <div class="lg-other"><i style="background:var(--surface-1);border:1.5px solid var(--muted)"></i>system not in the list</div>
+      <div class="lg-selsec"><div class="lg-sec">Selected system</div>
+        <div><span class="sym dia"></span>its wells and springs (NMED)</div>
+        <div><span class="sym area"></span>its service area (OSE)</div>
+        <div><span class="sym dash"></span>nearby-well radius</div>
+        <div><span class="sym dot" style="background:var(--accent)"></span>its own water-level well</div>
+        <div><span class="sym dot" style="background:var(--rise)"></span>nearby water-level well</div>
+        <div><span class="sym ring"></span>well on the chart (colour: status)</div></div>
       <div class="lg-sec">Layers</div>
-      ${LAYERS.map(l => `<label title="${esc(l.tip)}"><input type="checkbox" data-lay="${l.k}"> ${l.t}${l.k === 'all' ? ' <small>(' + S.sys.length.toLocaleString() + ')</small>' : ''}<small id="lay-n-${l.k}"></small></label>${l.k === 'dm' ? '<div class="dmkey" title="D0 abnormally dry to D4 exceptional drought">' + DM_COLORS.map(c => `<span style="background:${c}"></span>`).join('') + '</div>' : ''}`).join('')}
+      ${LAYERS.map(l => `<label title="${esc(l.tip)}"><input type="checkbox" data-lay="${l.k}"> ${l.t}${l.k === 'all' ? ' <small>(' + S.sys.length.toLocaleString() + ')</small>' : ''}<small id="lay-n-${l.k}"></small></label>${l.k === 'wells' ? '<div style="margin-left:20px;font-size:10.5px;color:var(--muted)"><span class="sym dot" style="background:var(--rise);opacity:.75"></span>measured in or after the year above <span class="sym dot" style="background:var(--muted);opacity:.5;margin-left:4px"></span>older</div>' : ''}${l.k === 'dm' ? '<div class="dmkey" title="D0 abnormally dry to D4 exceptional drought">' + DM_COLORS.map(c => `<span style="background:${c}"></span>`).join('') + '</div>' : ''}`).join('')}
     </div>`;
   $('map').appendChild(lg);
   L.DomEvent.disableClickPropagation(lg); L.DomEvent.disableScrollPropagation(lg);
@@ -413,7 +427,7 @@ function renderDetail(){
         ${ch ? `<div class="noprint"><button class="linkbtn" data-undo="${wi}">Undo my choice</button></div>` : ''}</td>
       <td class="m">${o && o.pump ? lastPump(o) : (o && o.metered ? '<span style="color:var(--muted)">metered, no readings</span>' : '–')}</td>
       <td>${w._own.length ? w._own.map(i => `<button class="linkbtn" data-ref="${i}">${esc(WL(i).name)}</button>`).join(', ') : '<span style="color:var(--muted)">none</span>'}</td>
-      <td class="noprint"><input type="number" data-intake="${wi}" value="${intake == null ? '' : intake}" placeholder="${o && o.ptop ? fmt(o.ptop) : 'ft'}" title="Pump intake depth, ft below land surface (from the operator). Blank: the top of the screen is used when it is known."></td></tr>`;
+      <td class="noprint"><input type="number" data-intake="${wi}" value="${intake == null ? '' : intake}" placeholder="ft" title="Pump intake depth, ft below land surface, from the operator. Left blank, nothing is guessed: the bottom of the screen (or of the well) is used instead and labelled as such."></td></tr>`;
     if(open.has(key)) cands.forEach(c => { h += `<tr class="cand"><td colspan="2">${fmt(c.m)} m away${c.owner_match ? ' · <b>owner matches</b>' : ''}${c.depth_match ? ' · <b>depth matches</b>' : ''}</td>
         <td><span class="m">${esc(c.pod)}</span> <small>${esc([c.owner, c.use, c.depth ? fmt(c.depth) + ' ft deep' : '', screens(c), c.plss ? 'PLSS-located' : ''].filter(Boolean).join(' · '))}</small></td>
         <td class="m">${c.pump ? lastPump(c) : '–'}</td><td colspan="2" class="noprint"><button class="btn mini" data-accept="${wi}" data-pod="${esc(c.pod)}">This is the well</button></td></tr>`; });
@@ -464,7 +478,7 @@ function renderDetail(){
     </details>
   </div>
   <div class="card" id="card-precip">
-    <h4>Precipitation and the drought indicator<span class="spacer"></span><span class="noprint"><button class="btn mini" data-png="pr-canvas" title="Save the precipitation chart">PNG</button> <button class="btn mini" data-png="cmp-canvas" title="Save the comparison chart">PNG</button> <button class="btn mini" id="pr-csv">Precipitation and comparison (CSV)</button></span></h4>
+    <h4>Precipitation and the drought indicator<span class="spacer"></span><span class="noprint"><button class="btn mini" data-png="pr-canvas" title="Save the precipitation chart">Precipitation PNG</button> <button class="btn mini" data-png="cmp-canvas" title="Save the comparison chart" id="cmp-png">Comparison PNG</button> <button class="btn mini" id="pr-csv">Precipitation and comparison (CSV)</button></span></h4>
     <div class="tools noprint">
       <label title="Calendar years, or water years (October to September)"><select id="pr-year"><option value="cy">Calendar years</option><option value="wy">Water years (Oct–Sep)</option></select></label>
       <label title="Number of years of precipitation compared with the water level">Precipitation period <select id="pr-k"><option value="best">best match</option>${Array.from({length: 15}, (_, i) => `<option value="${i + 1}">${i + 1} yr</option>`).join('')}</select></label>
@@ -473,7 +487,7 @@ function renderDetail(){
     <div class="find" id="pr-find">Loading PRISM precipitation…</div>
     <div class="subh">Yearly precipitation at the system (PRISM, 4 km)</div>
     <div class="chartbox short"><canvas id="pr-canvas"></canvas></div>
-    <div class="grid2">
+    <div class="grid2" id="cmp-wrap">
       <div><div class="subh">Water level against precipitation (standardized)</div><div class="chartbox short"><canvas id="cmp-canvas"></canvas><div class="chart-empty" id="cmp-empty" hidden></div></div></div>
       <div><div class="subh">How long a period of precipitation matters</div><div class="chartbox short"><canvas id="k-canvas"></canvas></div></div>
     </div>
@@ -528,31 +542,40 @@ function renderDetail(){
   el.querySelectorAll('[data-intake]').forEach(inp => inp.addEventListener('change', () => { setIntake(sys, sys.wells[+inp.dataset.intake], inp.value); renderLevels(); }));
   renderFocusMap(sys); renderUsdm(); renderLevels(); renderPumping(sys);
 }
+// the depth that "water above the pump" is measured to: the pump intake depth entered for the well; with none entered, nothing is
+// guessed - the deepest the pump can be is used instead and labelled as such: the bottom of the screen (OSE well log), else the
+// bottom of the well (OSE, else NMED). A real pump intake is at or above that, so the trigger then fires late, never early.
+function floorOf(w){
+  const o = w._ose;
+  if(o && o.pbot) return {ft: o.pbot, from: 'bottom of the screen (OSE ' + o.pod + ')', short: 'Bottom of screen'};
+  if(o && o.depth) return {ft: o.depth, from: 'bottom of the well (OSE ' + o.pod + ')', short: 'Bottom of well'};
+  if(w.depth) return {ft: w.depth, from: 'bottom of the well (NMED)', short: 'Bottom of well'};
+  return null;
+}
 function intakeForRef(sys){
   const w = sys.wells.find(w => w._own.includes(S.ref)); if(!w) return null;
-  const v = intakeOf(sys, w); if(v != null) return {ft: v, from: 'pump intake'};
-  if(w._ose && w._ose.ptop) return {ft: w._ose.ptop, from: 'top of the screen (OSE ' + w._ose.pod + ')'};
-  return {ft: null, from: ''};
+  const v = intakeOf(sys, w); if(v != null) return {ft: v, from: 'pump intake', short: 'Pump intake', entered: true};
+  const f = floorOf(w); return f ? Object.assign({entered: false}, f) : {ft: null, from: ''};
 }
 async function renderLevels(){
   const sys = S.byId.get(S.sel); if(!sys) return;
   const trig = trigOf(sys.id), empty = $('lv-empty'), cv = $('lv-canvas'), stEl = $('lv-status'), trEl = $('lv-trig'), i = S.ref, token = (S.lvToken = (S.lvToken || 0) + 1);
   if(S.lvChart){ S.lvChart.destroy(); S.lvChart = null; }
-  if(i == null){ empty.hidden = false; cv.style.display = 'none'; empty.textContent = `No water-level well within ${Math.max(S.f.radius, 1)} mi of this system has readings in the NM Unified Water Data API. This is a monitoring gap: a candidate for a new telemetry unit.`; stEl.innerHTML = trEl.innerHTML = ''; S.series = []; S.view = null; renderPrecip(); return; }
+  if(i == null){ empty.hidden = false; cv.style.display = 'none'; empty.textContent = `No water-level well within ${Math.max(S.f.radius, 1)} mi of this system has readings in the NM Unified Water Data API. This is a monitoring gap: a candidate for a new telemetry unit.`; stEl.innerHTML = trEl.innerHTML = ''; S.series = []; S.view = {t0: Math.floor(nowDec() - (trig.years || 30)), t1: nowDec(), whole: !trig.years}; renderPrecip(); renderUsdm(); return; }
   empty.hidden = false; cv.style.display = 'none'; empty.textContent = 'Loading readings from the NM Unified Water Data API…';
   let rs; try{ rs = await readingsOf(i); }catch(e){ if(token === S.lvToken) empty.textContent = 'The NM Unified Water Data API could not be reached: ' + (e.message || e); return; }
   if(token !== S.lvToken) return;
   const series = monthly(rs, trig.dropPumped), intake = intakeForRef(sys), st = status(series, trig, intake && intake.ft);
   S.status = st; S.series = series;
-  if(!series.length){ empty.textContent = 'This well has no readings that pass the reading filter.'; stEl.innerHTML = trEl.innerHTML = ''; S.view = null; renderPrecip(); return; }
+  if(!series.length){ empty.textContent = 'This well has no readings that pass the reading filter.'; stEl.innerHTML = trEl.innerHTML = ''; S.view = {t0: Math.floor(nowDec() - (trig.years || 30)), t1: nowDec(), whole: !trig.years}; renderPrecip(); renderUsdm(); return; }
   empty.hidden = true; cv.style.display = '';
   const accent = cssv('--accent'), muted = cssv('--muted'), ink = cssv('--ink-2'), warn = cssv('--warn'), watch = cssv('--watch'), emerg = cssv('--emerg');
-  const t1 = series[series.length - 1].t, t0 = trig.years ? Math.max(series[0].t, t1 - trig.years) : series[0].t, shown = series.filter(p => p.t >= t0 - 1e-9);
+  const tEnd = nowDec(), t1 = series[series.length - 1].t, t0 = trig.years ? Math.max(Math.floor(series[0].t), Math.floor(tEnd - trig.years)) : Math.floor(series[0].t), shown = series.filter(p => p.t >= t0 - 1e-9);
   const BL = baseline(series.slice(0, -1), trig.baseFrom, trig.baseTo), cache = new Map();
   const bandAt = m => { if(!cache.has(m)){ const v = BL.forMonth(m); cache.set(m, v.length >= MIN_BASE ? {lo: pct(v, 1 - trig.pWatch / 100), w: pct(v, trig.pWatch / 100), x: pct(v, trig.pWarn / 100), mx: v[v.length - 1]} : null); } return cache.get(m); };
   const band = [];
-  if(BL.seasonal){ for(let y = Math.floor(t0); y <= Math.floor(t1) + 1; y++) for(let m = 1; m <= 12; m++){ const t = y + (m - 0.5) / 12; if(t < t0 - 0.5 / 12 || t > t1 + 0.5) continue; const b = bandAt(m); if(b) band.push({t, ...b}); } }
-  else { const b = bandAt(1); if(b) band.push({t: t0, ...b}, {t: t1 + 0.4, ...b}); }
+  if(BL.seasonal){ for(let y = Math.floor(t0); y <= Math.floor(tEnd); y++) for(let m = 1; m <= 12; m++){ const t = y + (m - 0.5) / 12; if(t < t0 - 0.5 / 12 || t > tEnd + 0.5 / 12) continue; const b = bandAt(m); if(b) band.push({t, ...b}); } }
+  else { const b = bandAt(1); if(b) band.push({t: t0, ...b}, {t: tEnd, ...b}); }
   const ds = [];
   if(band.length){
     ds.push({label: BL.seasonal ? 'Normal range for the time of year' : 'Normal range (whole baseline)', data: band.map(b => ({x: b.t, y: b.lo})), borderWidth: 0, pointRadius: 0, fill: false, order: 9});
@@ -565,13 +588,13 @@ async function renderLevels(){
     segment: {borderColor: c => (c.p1.parsed.x - c.p0.parsed.x) > 3 ? 'transparent' : undefined}});
   const lastP = series[series.length - 1], lc = cssv(LEVEL_VAR[st.level] || '--muted');
   ds.push({label: 'Latest reading', data: [{x: lastP.t, y: lastP.v}], pointRadius: 6, pointStyle: 'rectRot', borderColor: lc, backgroundColor: lc, showLine: false, order: 1});
-  const hline = (label, y, color, dash) => ds.push({label, data: [{x: t0, y}, {x: t1 + 0.4, y}], borderColor: color, borderWidth: 1.6, borderDash: dash, pointRadius: 0, fill: false, order: 7});
-  if(intake && intake.ft){ hline((intake.from === 'pump intake' ? 'Pump intake' : 'Top of screen') + ' ' + fmt(intake.ft) + ' ft', intake.ft, cssv('--ink-1'), []); hline(`Warning: ${trig.ftWarn} ft of water above it`, intake.ft - trig.ftWarn, warn, [6, 4]); }
-  S.view = {t0, t1: t1 + 0.4};
+  const hline = (label, y, color, dash) => ds.push({label, data: [{x: t0, y}, {x: tEnd, y}], borderColor: color, borderWidth: 1.6, borderDash: dash, pointRadius: 0, fill: false, order: 7});
+  if(intake && intake.ft){ hline(intake.short + ' ' + fmt(intake.ft) + ' ft' + (intake.entered ? '' : ' (no pump depth entered)'), intake.ft, cssv('--ink-1'), intake.entered ? [] : [2, 3]); hline(`Warning: ${trig.ftWarn} ft of water above it`, intake.ft - trig.ftWarn, warn, [6, 4]); }
+  S.view = {t0, t1: tEnd};
   S.lvChart = new Chart(cv.getContext('2d'), {type: 'line', data: {datasets: ds}, options: {responsive: true, maintainAspectRatio: false, animation: false, parsing: false,
     plugins: {swsSync: {on: true}, swsShade: {on: $('lv-shade').checked}, legend: {labels: {color: ink, usePointStyle: true, boxWidth: 10, filter: it => !it.text.startsWith('_')}},
       tooltip: {filter: it => !it.dataset.label.startsWith('_'), callbacks: {title: it => it.length ? decLabel(it[0].parsed.x) : '', label: c => `${c.dataset.label}: ${c.parsed.y.toFixed(1)} ft`}}},
-    scales: {x: {type: 'linear', min: t0, max: t1 + 0.4, ticks: {color: muted, maxRotation: 0, autoSkipPadding: 14, callback: v => String(Math.floor(v))}, grid: {color: 'rgba(125,136,115,.2)'}},
+    scales: {x: timeAxis(t0, tEnd),
       y: {reverse: true, afterFit: fitY, ticks: {color: muted}, grid: {color: 'rgba(125,136,115,.2)'}, title: {display: true, text: 'Depth to water (ft below land surface)', color: muted}}}}});
   // status text
   const w = WL(i), ref = refList(sys).find(r => r.i === i), lbl = {normal: 'Normal', watch: 'Watch', warning: 'Warning', emergency: 'Emergency', none: st.stale ? 'No current status' : 'No status'}[st.level];
@@ -580,8 +603,8 @@ async function renderLevels(){
   let why = `<b>Latest reading:</b> ${esc(lastP.last)}, ${fmt(lastP.v, 1)} ft below land surface at ${esc(w.name)}${ref && ref.own ? ' (the system\'s own well)' : ref ? ', ' + dist(ref.d) + ' from the system' : ''}.`;
   if(st.rank != null) why += `<br><b>${st.seasonal ? 'Time of year' : 'History'}:</b> deeper than ${fmt(st.rank)}% of the ${st.nBase} ${st.seasonal ? win(lastP.m) + ' ' : ''}readings from ${bYrs}${st.seasonal ? '' : ' (too few readings for each time of year, so the whole record is the baseline)'}.`;
   else why += `<br>Fewer than ${MIN_BASE} baseline readings, so no level trigger can be set yet.`;
-  if(st.above != null) why += `<br><b>Water above the ${esc(intake.from)}:</b> ${fmt(st.above, 1)} ft (at ${fmt(st.intake)} ft).`;
-  else if(intake && !intake.ft) why += '<br>Enter this well\'s pump intake depth in the table above to add the water-above-the-pump trigger.';
+  if(st.above != null) why += `<br><b>Water above the ${esc(intake.from)}:</b> ${fmt(st.above, 1)} ft (at ${fmt(st.intake)} ft)${intake.entered ? '' : '. No pump depth has been entered, so this is the most water the pump could have; enter the pump intake depth in the table above'}.`;
+  else if(intake && !intake.ft) why += '<br>No pump depth, screen or well depth is known for this well: enter the pump intake depth in the table above to add the water-above-the-pump trigger.';
   else if(!intake) why += '<br>This is a nearby well, not the system\'s own, so only its level against its own history is used.';
   if(st.stale) why = `<b>No current status:</b> the latest reading is ${Math.floor(st.ageMonths / 12)} years old (it would have been <i>${esc(st.levelThen)}</i> then).<br>` + why;
   else if(st.ageMonths > 12) why += `<br><span class="up">The latest reading is ${Math.floor(st.ageMonths / 12)} year${st.ageMonths >= 24 ? 's' : ''} old.</span>`;
@@ -616,6 +639,7 @@ function renderPumping(sys){
 }
 function renderFocusMap(sys){
   const g = S.layers.focus; g.clearLayers(); S.layers.ref.clearLayers();
+  const lg = $('map-legend'); if(lg) lg.classList.add('has-sel');
   const pts = [], radM = S.f.radius * 1609.344;
   (sys.area || []).forEach(r => { L.polygon(r.map(p => [p[1], p[0]]), {color: cssv('--accent'), weight: 1.5, fillOpacity: .06, interactive: false}).addTo(g); r.forEach(p => pts.push([p[1], p[0]])); });
   sys.wells.forEach(w => {
@@ -747,15 +771,17 @@ async function renderPrecip(){
   find.innerHTML = txt;
   if($('why-precip')) $('why-precip').innerHTML = stand ? `<br><b>Precipitation, last ${k} yr:</b> ${fmt(stand.pctOfMean)}% of average (drier than ${fmt(stand.drierThan)}% of ${k}-year periods since ${ys[0] + k - 1}).` : '';
   const muted = cssv('--muted'), ink = cssv('--ink-2'), grid = 'rgba(125,136,115,.2)', wet = cssv('--rise'), dry = '#b07a3c';
-  const range = S.view && store.get('swsAlign', true) ? {min: S.view.t0, max: S.view.t1} : {min: ys[0], max: ys[ys.length - 1] + 1};
+  // the same window as the water levels (whole years, to today); the whole precipitation record when the whole record is shown
+  const range = S.view ? (S.view.whole ? {min: Math.min(S.view.t0, ys[0]), max: S.view.t1} : {min: S.view.t0, max: S.view.t1}) : {min: ys[0], max: nowDec()};
+  const inR = y => y + 1 > range.min && y < range.max;
   new Chart($('pr-canvas').getContext('2d'), {type: 'bar', data: {datasets: [
-    {label: 'Yearly precipitation (in)', data: ys.map(y => ({x: y + .5, y: P.get(y)})), backgroundColor: ys.map(y => hexA(P.get(y) >= mean ? wet : dry, .75)), barPercentage: 1, categoryPercentage: .9, order: 2},
-    ...(stand ? [{type: 'line', label: `${k}-${ylab} running mean`, data: ys.map(y => { let s = 0, n = 0; for(let j = 0; j < k; j++){ const v = P.get(y - j); if(v != null){ s += v; n++; } } return n === k ? {x: y + .5, y: s / k} : null; }).filter(Boolean), borderColor: cssv('--ink-1'), borderWidth: 1.5, pointRadius: 0, order: 1}] : []),
-    {type: 'line', label: `Average ${mean.toFixed(1)} in`, data: [{x: ys[0], y: mean}, {x: ys[ys.length - 1] + 1, y: mean}], borderColor: muted, borderDash: [4, 4], borderWidth: 1, pointRadius: 0, order: 0}]},
+    {label: 'Yearly precipitation (in)', data: ys.filter(inR).map(y => ({x: y + .5, y: P.get(y)})), backgroundColor: ys.filter(inR).map(y => hexA(P.get(y) >= mean ? wet : dry, .75)), barPercentage: .92, categoryPercentage: 1, order: 2},
+    ...(stand ? [{type: 'line', label: `${k}-${ylab} running mean`, data: ys.map(y => { let s = 0, n = 0; for(let j = 0; j < k; j++){ const v = P.get(y - j); if(v != null){ s += v; n++; } } return n === k && inR(y) ? {x: y + .5, y: s / k} : null; }).filter(Boolean), borderColor: cssv('--ink-1'), borderWidth: 1.5, pointRadius: 0, order: 1}] : []),
+    {type: 'line', label: `Average ${mean.toFixed(1)} in (${ys[0]}–${ys[ys.length - 1]})`, data: [{x: range.min, y: mean}, {x: range.max, y: mean}], borderColor: muted, borderDash: [4, 4], borderWidth: 1, pointRadius: 0, order: 0}]},
     options: {responsive: true, maintainAspectRatio: false, animation: false, parsing: false, plugins: {swsSync: {on: true}, legend: {labels: {color: ink, boxWidth: 10}}, tooltip: {callbacks: {title: it => it.length ? String(Math.floor(it[0].parsed.x)) : '', label: c => `${c.dataset.label}: ${c.parsed.y.toFixed(2)} in`}}},
-      scales: {x: {type: 'linear', min: range.min, max: range.max, ticks: {color: muted, maxRotation: 0, autoSkipPadding: 14, callback: v => String(Math.floor(v))}, grid: {color: grid}}, y: {afterFit: fitY, beginAtZero: true, ticks: {color: muted}, grid: {color: grid}, title: {display: true, text: 'Inches', color: muted}}}}});
+      scales: {x: timeAxis(range.min, range.max), y: {afterFit: fitY, beginAtZero: true, ticks: {color: muted}, grid: {color: grid}, title: {display: true, text: 'Inches', color: muted}}}}});
   // comparison and period charts
-  const ce = $('cmp-empty');
+  const ce = $('cmp-empty'); $('cmp-wrap').style.display = E ? '' : 'none'; if($('cmp-png')) $('cmp-png').hidden = !E;
   if(E){
     ce.hidden = true;
     const yrs = C.years.filter(y => y >= range.min - 1);
@@ -763,10 +789,10 @@ async function renderPrecip(){
       {label: 'Water level (standardized, shallower = up)', data: C.years.map(y => ({x: y + .5, y: C.sgi.get(y)})), borderColor: cssv('--accent'), backgroundColor: cssv('--accent'), pointRadius: 2, borderWidth: 1.5, spanGaps: false},
       {label: `Precipitation, ${E.k}-yr (standardized)`, data: [...E.spi.entries()].filter(([y]) => y >= C.years[0] - 1).map(([y, v]) => ({x: y + .5, y: v})), borderColor: wet, borderWidth: 1.2, pointRadius: 0, borderDash: [5, 3]}]},
       options: {responsive: true, maintainAspectRatio: false, animation: false, parsing: false, plugins: {swsSync: {on: true}, legend: {labels: {color: ink, boxWidth: 10}}, tooltip: {callbacks: {title: it => it.length ? String(Math.floor(it[0].parsed.x)) : '', label: c => `${c.dataset.label}: ${c.parsed.y.toFixed(2)}`}}},
-        scales: {x: {type: 'linear', min: Math.min(range.min, C.years[0]), max: range.max, ticks: {color: muted, maxRotation: 0, autoSkipPadding: 14, callback: v => String(Math.floor(v))}, grid: {color: grid}}, y: {afterFit: fitY, ticks: {color: muted}, grid: {color: grid}, title: {display: true, text: 'Standard deviations', color: muted}}}}});
+        scales: {x: timeAxis(Math.min(range.min, C.years[0]), range.max, true), y: {afterFit: fitY, ticks: {color: muted}, grid: {color: grid}, title: {display: true, text: 'Standard deviations', color: muted}}}}});
     new Chart($('k-canvas').getContext('2d'), {type: 'bar', data: {labels: C.all.map(e => e.k + ' yr'), datasets: [{label: 'Correlation with the water level', data: C.all.map(e => e.r), backgroundColor: C.all.map(e => e.k === E.k ? cssv('--accent') : hexA(muted, .55))}]},
       options: {responsive: true, maintainAspectRatio: false, animation: false, plugins: {legend: {display: false}, tooltip: {callbacks: {label: c => `r = ${c.parsed.y.toFixed(2)} (${C.all[c.dataIndex].n} years)`}}},
-        scales: {x: {ticks: {color: muted}, grid: {display: false}, title: {display: true, text: 'Years of precipitation summed', color: muted}}, y: {min: -1, max: 1, ticks: {color: muted}, grid: {color: grid}, title: {display: true, text: 'Correlation', color: muted}}}}});
+        scales: {x: {ticks: {color: muted}, grid: {display: false}, title: {display: true, text: 'Years of precipitation summed', color: muted}}, y: {min: -1, max: 1, ticks: {color: muted, stepSize: 0.5}, grid: {color: grid}, title: {display: true, text: 'Correlation', color: muted}}}}});
   } else { ce.hidden = false; ce.textContent = S.series && S.series.length ? 'Too few years with both a water level and precipitation to compare (at least 10).' : 'No water-level well to compare with.'; }
 }
 function precipCsv(){
@@ -828,12 +854,13 @@ function renderUsdm(){
   find.innerHTML = `<b>${esc(USDM.names[a])}, week of ${n.date}:</b> ${n.cat >= 0 ? `D${n.cat} (${DM_NAMES[n.cat]}) or worse covers at least half the area` : 'less than half the area is abnormally dry or worse'}; ${fmt(n.pct[1])}% in moderate drought or worse.`
     + `<br>Severe drought (D2+) over at least half the area in ${fmt(w5 / n5 * 100)}% of the weeks in the last five years; the longest such spell since 2000 lasted ${fmt(longest / 52.18, 1)} years (to ${lEnd || '–'}).${a.length === 10 && USDM.h10_last !== USDM.last ? ` HUC-10 figures run to ${USDM.h10_last}.` : ''}`;
   const muted = cssv('--muted'), ink = cssv('--ink-2'), grid = 'rgba(125,136,115,.2)';
-  const range = S.view && store.get('swsAlign', true) ? {min: Math.max(S.view.t0, 2000), max: S.view.t1} : {min: 2000, max: USDM.x[USDM.x.length - 1] + .05};
-  if(range.max <= range.min) { range.min = 2000; range.max = USDM.x[USDM.x.length - 1] + .05; }
+  // the same window as the other charts, from 2000 at the earliest (the Drought Monitor starts then)
+  const range = S.view ? {min: Math.max(S.view.t0, 2000), max: S.view.t1} : {min: 2000, max: nowDec()};
+  if(range.max - range.min < 1){ range.min = 2000; range.max = nowDec(); }
   new Chart(cv.getContext('2d'), {type: 'line', data: {datasets: [0, 1, 2, 3, 4].map(k => ({label: 'D' + k + ' ' + DM_NAMES[k], data: USDM.x.map((x, i) => ({x, y: c[k][i]})), borderWidth: 0, pointRadius: 0, fill: 'origin', backgroundColor: hexA(DM_COLORS[k], .85), stepped: true, order: 5 - k}))},
     options: {responsive: true, maintainAspectRatio: false, animation: false, parsing: false, normalized: true, plugins: {swsSync: {on: true}, legend: {labels: {color: ink, boxWidth: 10}}, decimation: {enabled: false},
       tooltip: {mode: 'index', intersect: false, callbacks: {title: it => it.length ? USDM.dates[it[0].dataIndex] : '', label: c2 => `${c2.dataset.label}: ${c2.parsed.y.toFixed(1)}%`}}},
-      scales: {x: {type: 'linear', min: range.min, max: range.max, ticks: {color: muted, maxRotation: 0, autoSkipPadding: 14, callback: v => String(Math.floor(v))}, grid: {color: grid}}, y: {afterFit: fitY, min: 0, max: 100, ticks: {color: muted}, grid: {color: grid}, title: {display: true, text: '% of area', color: muted}}}}});
+      scales: {x: timeAxis(range.min, range.max), y: {afterFit: fitY, min: 0, max: 100, ticks: {color: muted}, grid: {color: grid}, title: {display: true, text: '% of area', color: muted}}}}});
 }
 function usdmCsv(){
   const a = usdmArea(), sys = S.byId.get(S.sel); if(!a) return;
@@ -892,7 +919,22 @@ function applyTheme(t){
 }
 
 // ---- start ----------------------------------------------------------------------------------------------------------------------
+// If start-up fails (for example after a browser has kept an older copy of one file, or saved settings an older version wrote),
+// the saved list and layout settings are cleared and the page reloads once; if it fails again the error is shown.
+const SETTINGS_KEYS = ['swsFilt', 'swsSideW', 'swsMapH', 'swsMapHidden', 'swsLegendShut', 'swsSort', 'swsSel', 'swsDmArea'];
 function init(){
+  try{ startUp(); }
+  catch(e){
+    console.error('start-up failed', e);
+    let retried = false; try{ retried = sessionStorage.getItem('swsRetried') === '1'; }catch(x){}
+    if(!retried){ try{ sessionStorage.setItem('swsRetried', '1'); SETTINGS_KEYS.forEach(k => localStorage.removeItem(k)); }catch(x){} location.replace(location.pathname); return; }
+    $('detail').innerHTML = `<div class="empty"><b>The page could not start.</b><br>${esc(e && e.message || e)}<br><br>Reload with your browser's hard refresh (Ctrl+F5), or <button class="btn small" id="btn-hardreset">clear this tool's saved settings and reload</button>.</div>`;
+    const b = $('btn-hardreset'); if(b) b.addEventListener('click', () => { try{ SETTINGS_KEYS.forEach(k => localStorage.removeItem(k)); sessionStorage.removeItem('swsRetried'); }catch(x){} location.replace(location.pathname); });
+    return;
+  }
+  try{ sessionStorage.removeItem('swsRetried'); }catch(x){}
+}
+function startUp(){
   applyTheme(store.get('swsTheme', window.matchMedia && matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light'));
   $('theme-toggle').addEventListener('click', () => applyTheme(document.documentElement.dataset.theme === 'dark' ? 'light' : 'dark'));
   $('help-toggle').addEventListener('click', () => $('help-modal').classList.remove('hidden'));
@@ -915,8 +957,9 @@ function init(){
   const counties = [...new Set(S.sys.map(s => s.county).filter(Boolean))].sort();
   $('f-county').innerHTML = '<option value="">All counties</option>' + counties.map(c => `<option>${esc(c)}</option>`).join('');
   $('f-county').addEventListener('change', e => { S.f.county = e.target.value; saveFilters(); redraw(); });
-  $('f-radius').addEventListener('change', e => { S.f.radius = +e.target.value; saveFilters(); refresh(); redraw(); });
-  $('f-since').addEventListener('change', e => { S.f.since = +e.target.value; saveFilters(); refresh(); redraw(); });
+  $('f-radius').addEventListener('change', e => { const v = +e.target.value; if(!(v > 0)){ e.target.value = S.f.radius; return; } S.f.radius = Math.min(5, v); e.target.value = S.f.radius; saveFilters(); refresh(); redraw(); });
+  $('f-since').max = new Date().getFullYear();
+  $('f-since').addEventListener('change', e => { const v = Math.round(+e.target.value); if(!(v >= 1900 && v <= new Date().getFullYear())){ e.target.value = S.f.since; toast('Enter a year from 1900 to ' + new Date().getFullYear()); return; } S.f.since = v; saveFilters(); refresh(); redraw(); });
   $('f-gap').addEventListener('change', e => { S.f.gap = e.target.checked; saveFilters(); redraw(); });
   let qt = null; $('q').addEventListener('input', e => { clearTimeout(qt); qt = setTimeout(() => { S.f.q = e.target.value; redraw(); }, 150); });
   document.querySelector('#list thead').addEventListener('click', e => { const th = e.target.closest('th'); if(!th) return; const k = th.dataset.k; S.sort = {k, dir: S.sort.k === k ? -S.sort.dir : (k === 'name' ? 1 : -1)}; store.set('swsSort', S.sort); renderList(); });

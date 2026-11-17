@@ -86,4 +86,8 @@ reads are all public. The meter harvest itself has to run on your own computer, 
   selected system. **Well matches (CSV)** exports the matches.
 - Pumping counts only the sources with a matched, metered OSE record. Systems with unmatched or unmetered sources pump more than shown.
 - Trigger values are starting points, to be set with each system's operator. The page's Help explains every rule.
+- No pump depth is guessed. Until a pump intake depth is entered for a well, "water above the pump" uses the bottom of the screen (OSE
+  well log), else the bottom of the well, and the page labels it that way.
+- Every file link in `index.html` carries `?v=`, and the build scripts update it for the data files. Browsers and GitHub Pages then
+  fetch the new file instead of a cached one. When `js/app.js` or `css/style.css` changes, change their `?v=` too.
 - A link with `#<PWS ID>` (for example `index.html#NM3510333`) opens that system.

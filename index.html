@@ -7,7 +7,7 @@
 <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.css">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link href="https://fonts.googleapis.com/css2?family=Spectral:ital,wght@0,400;0,500;0,600;0,700;1,400&family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600&display=swap" rel="stylesheet">
-<link rel="stylesheet" href="css/style.css">
+<link rel="stylesheet" href="css/style.css?v=2026-11-12b">
 </head>
 <body>
 
@@ -39,8 +39,8 @@
       <div class="frow">
         <select class="field" id="f-county"><option value="">All counties</option></select>
       </div>
-      <div class="frow"><label>Nearby well: within <select class="mini" id="f-radius"><option value="1">1 mi</option><option value="2">2 mi</option><option value="3">3 mi</option><option value="5">5 mi</option></select>
-        measured since <select class="mini" id="f-since"><option>2010</option><option>2015</option><option>2020</option><option>2023</option><option>2025</option></select></label></div>
+      <div class="frow"><label>Nearby well: within <input type="number" class="mini" id="f-radius" min="0.25" max="5" step="0.25" value="2" title="Miles from any of the system's sources (up to 5: the data file keeps water-level wells within 5 mi)"> mi,
+        measured in or after <input type="number" class="mini" id="f-since" min="1900" step="1" value="2020" title="A well counts only if its latest reading is from this year or later"></label></div>
       <div class="frow"><label><input type="checkbox" id="f-gap"> Only systems with a monitoring gap</label><label><input type="checkbox" id="f-cand"> Only candidates <span id="cand-n" class="hint"></span></label></div>
     </div>
     <div id="count"></div>
@@ -74,13 +74,13 @@
         <li><b>Candidates:</b> <b>Add to candidates</b> on a system's page marks it (★ in the list) for the project's shortlist; <b>Only candidates</b> lists them and the screening CSV carries a candidate column. Marks are kept in this browser. The printed summary works as a data review for the system's operator.</li>
         <li><b>A source's own OSE well record</b> (OSE Waters-to-Wells): an OSE record within 5 m of NMED's location, or within 250 m when the OSE owner names the system <i>and</i> the well depths agree (within 5 ft or 5%). The two agencies often place the same well tens of metres apart (many OSE records are located only by PLSS section), while past about 25 m distance alone usually finds another well: across all small community systems, owner and depth agreed for 48% of pairs within 5 m, 15% at 50–100 m and 1% at 250–500 m. Other records nearby are listed as unconfirmed; <b>This is the well</b> and <b>Not this well</b> record your choice in this browser, and <b>Well matches (CSV)</b> lists everything.</li>
         <li><b>Metered pumping:</b> diversion-meter totals by OSE accounting year, harvested from the State Engineer's NMWRRS reports, for matched records only. A system with unmatched or unmetered sources pumps more than shown. Gallons per person per day uses NMED's population.</li>
-        <li><b>Water-level wells</b> (NM Unified Water Data API): a well within 5 m of a source, or the NMBGMR network well whose OSE well ID is the source's record, is the system's <i>own</i>. Others within the chosen radius are <i>nearby</i> wells: they show the aquifer around the system, not its pumping well. With neither measured since the chosen year, the system has a <b>monitoring gap</b>. Readings are fetched live from the API when you open a well; the list of wells comes with the data file.</li>
+        <li><b>Water-level wells</b> (NM Unified Water Data API): a well within 5 m of a source, or the NMBGMR network well whose OSE well ID is the source's record, is the system's <i>own</i>. Others within the chosen radius are <i>nearby</i> wells: they show the aquifer around the system, not its pumping well. With neither measured in or after the chosen year, the system has a <b>monitoring gap</b>. The radius can be up to 5 mi, the distance the data file keeps wells for. Readings are fetched live from the API when you open a well; the list of wells comes with the data file.</li>
         <li><b>Drought:</b> this week's U.S. Drought Monitor category at the system (NDMC, USDA, NOAA), fetched live.</li>
       </ul>
       <h4>Status and triggers</h4>
       <ul>
         <li><b>Level against the well's history:</b> the latest monthly value is compared with the same well's readings over the baseline years. When at least 9 of the 12 calendar months have 5 readings in their three-month window (the month and its neighbours), the comparison is with the same time of year; otherwise with the whole record. <i>Watch</i> beyond the 75th percentile of depth, <i>warning</i> beyond the 90th, <i>emergency</i> deeper than any baseline reading. The latest reading is not part of its own baseline.</li>
-        <li><b>Water above the pump</b> (the system's own well only): the pump intake depth you enter, or until then the top of the OSE screen, minus the depth to water, against 50 / 25 / 10 ft.</li>
+        <li><b>Water above the pump</b> (the system's own well only): the pump intake depth you enter, minus the depth to water, against 50 / 25 / 10 ft. No pump depth is guessed. Until one is entered, the deepest the pump could be is used instead and labelled as such: the bottom of the screen from the OSE well log, else the bottom of the well (OSE, else NMED). A real intake sits at or above that, so the trigger can then only fire late, never early.</li>
         <li>The status is the more severe of the two. A latest reading more than two years old gives no current status. All values are starting points to set with each system's operator; they are kept in this browser per system and printed with the summary.</li>
         <li><b>Pumped readings:</b> readings qualified as pumping or otherwise affected, and readings more than 25 ft below the well's usual winter level (Nov–Mar, five years around), are left out unless you turn that off.</li>
       </ul>
@@ -111,8 +111,8 @@
 <script src="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.js"></script>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/Chart.js/4.5.1/chart.umd.min.js"></script>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/pako/2.1.0/pako.min.js"></script>
-<script src="data/water-systems.js"></script>
-<script src="data/usdm.js"></script>
-<script src="js/app.js"></script>
+<script src="data/water-systems.js?v=2026-11-12b"></script>
+<script src="data/usdm.js?v=202611121030"></script>
+<script src="js/app.js?v=2026-11-12b"></script>
 </body>
 </html>

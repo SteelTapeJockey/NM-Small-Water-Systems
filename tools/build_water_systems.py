@@ -335,12 +335,24 @@ def main():
     # Drought Monitor history and each system's county and HUC-10 (tools/build_drought.py)
     if os.path.abspath(os.path.dirname(a.out)) == os.path.abspath(os.path.join(here, '..', 'data')):
         sys.path.insert(0, here); import build_drought; build_drought.run(os.path.join(here, '..'), a.drought)
+    stamp_index(os.path.join(here, '..'), 'water-systems.js')
     mb = os.path.getsize(a.out) / 1e6
     if mb > MAX_MB:
         print(f'WARNING: {a.out} is {mb:.1f} MB, over the {MAX_MB} MB limit. Use --max-pop to leave out larger systems, or lower NEAR_N.', file=sys.stderr)
     print(f'wrote {a.out}: {len(systems)} systems, {nw} sources; matched {n_match["5 m"]} within {MATCH_M} m and {n_match["owner and depth"]} by owner and depth; '
           f'{sum(1 for s in systems.values() for w in s["wells"] if w.get("ose", {}).get("pump"))} with metered pumping; {len(js) / 1e6:.2f} MB')
 
+
+def stamp_index(root, fname):
+    """Give the data file a new ?v= in index.html, so browsers and GitHub Pages fetch the rebuilt file, not a cached one."""
+    import datetime, re
+    idx = os.path.join(root, 'index.html')
+    if not os.path.exists(idx): return
+    html = open(idx, encoding='utf-8').read()
+    v = datetime.datetime.now().strftime('%Y%m%d%H%M')
+    new = re.sub(r'data/' + re.escape(fname) + r'(\?v=[^"]*)?"', 'data/' + fname + '?v=' + v + '"', html)
+    if new != html:
+        with open(idx, 'w', encoding='utf-8', newline='') as fh: fh.write(new)
 
 if __name__ == '__main__':
     main()
