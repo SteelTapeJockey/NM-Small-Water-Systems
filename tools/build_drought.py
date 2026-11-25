@@ -1,17 +1,14 @@
-"""Add drought-area links to data/water-systems.js and write data/usdm.js (U.S. Drought Monitor history for the areas the systems
-sit in). Run by build_water_systems.py at its end, or on its own after the drought tool's figures are refreshed:
+"""SWITCHED OFF in the page (it needs weekly updates). Writes data/usdm.js: the U.S. Drought Monitor's weekly history for the HUC-10s
+and counties the systems sit in, and New Mexico, from the Drought vs Groundwater dashboard's stored figures.
 
     python tools/build_drought.py [--drought ../drought_vs_groundwater/site]
 
-Reads the Drought vs Groundwater dashboard's stored Drought Monitor figures (assets/usdm-data.js: counties, HUC-8s, the state;
-assets/usdm-huc10.js: HUC-10s computed from the weekly maps) and its HUC-10 boundaries (kriged/huc10.geojson). Refresh those
-first with that site's tools/refresh_usdm.py and tools/refresh_usdm_huc10.py. County boundaries come from Esri's live service.
-Each system gets the county and HUC-10 holding the middle of its sources.
+To turn the history back on in the page: refresh the dashboard's figures first (its tools/refresh_usdm.py and
+tools/refresh_usdm_huc10.py), run this, then uncomment the two script lines for pako and data/usdm.js in index.html. The page then
+shows the Drought Monitor card on the Drought tab, the drought-week shading on the hydrograph and the Drought Monitor line in the
+status. The systems' county and HUC-10 come from tools/build_areas.py, not from here.
 """
-import argparse, base64, gzip, json, os, re, sys, urllib.request
-
-COUNTIES = ('https://services3.arcgis.com/btGPJYeJkAc5Bpuh/ArcGIS/rest/services/Counties/FeatureServer/0/query'
-            '?where=GEOID+LIKE+%2735%25%27&outFields=NAME,GEOID&outSR=4326&f=geojson&geometryPrecision=4')
+import argparse, base64, gzip, json, os, re, sys
 
 
 def unpack(path, name):
@@ -19,91 +16,36 @@ def unpack(path, name):
     return json.loads(gzip.decompress(base64.b64decode(re.search(name + r' = "([^"]*)"', text).group(1))))
 
 
-def rings_of(geom):
-    polys = [geom['coordinates']] if geom['type'] == 'Polygon' else geom['coordinates']
-    return [r for p in polys for r in p]
-
-
-def inside(x, y, rings):
-    c = False
-    for r in rings:
-        j = len(r) - 1
-        for i in range(len(r)):
-            xi, yi = r[i][0], r[i][1]; xj, yj = r[j][0], r[j][1]
-            if (yi > y) != (yj > y) and x < (xj - xi) * (y - yi) / (yj - yi) + xi: c = not c
-            j = i
-    return c
-
-
-def areas(features, key, name):
-    out = []
-    for f in features:
-        rings = rings_of(f['geometry'])
-        xs = [p[0] for r in rings for p in r]; ys = [p[1] for r in rings for p in r]
-        out.append((str(f['properties'][key]), f['properties'][name], (min(xs), min(ys), max(xs), max(ys)), rings))
-    return out
-
-
-def find(areas_, x, y):
-    for code, name, b, rings in areas_:
-        if b[0] <= x <= b[2] and b[1] <= y <= b[3] and inside(x, y, rings): return code, name
-    return None, None
-
-
 def run(root, drought):
-    data_js = os.path.join(root, 'data', 'water-systems.js')
     a1, a2 = os.path.join(drought, 'assets', 'usdm-data.js'), os.path.join(drought, 'assets', 'usdm-huc10.js')
-    h10 = os.path.join(drought, 'kriged', 'huc10.geojson')
-    if not (os.path.exists(a1) and os.path.exists(a2) and os.path.exists(h10)):
-        print('  drought dashboard files not found under', drought, '- Drought Monitor history left out', file=sys.stderr); return
-    print('Drought Monitor history (from the Drought vs Groundwater dashboard)…')
-    text = open(data_js, encoding='utf-8').read()
-    head, body = text.split('["systems"] = ', 1); head += '["systems"] '
+    if not (os.path.exists(a1) and os.path.exists(a2)):
+        print('  drought dashboard files not found under', drought, file=sys.stderr); return False
+    body = open(os.path.join(root, 'data', 'water-systems.js'), encoding='utf-8').read().split('["systems"] = ', 1)[1]
     D = json.loads(body.rstrip().rstrip(';'))
     main, sub = unpack(a1, 'USDM_B64'), unpack(a2, 'USDM_H10_B64')
     if sub['first'] != main['first'] or sub['n'] != main['n']:
         print(f"  note: HUC-10 figures end {sub['last']}, county figures {main['last']}; run refresh_usdm_huc10.py", file=sys.stderr)
-    req = urllib.request.Request(COUNTIES, headers={'User-Agent': 'small-water-systems-build'})
-    cty = areas(json.load(urllib.request.urlopen(req, timeout=120))['features'], 'GEOID', 'NAME')
-    hucs = areas(json.load(open(h10, encoding='utf-8'))['features'], 'huc10', 'name')
-    names, used = {'NM': 'New Mexico'}, {'NM'}
+    names, used = dict(D.get('area_names', {}), NM='New Mexico'), {'NM'}
     for s in D['systems']:
-        x = sum(w['lon'] for w in s['wells']) / len(s['wells']); y = sum(w['lat'] for w in s['wells']) / len(s['wells'])
-        f, fn = find(cty, x, y); h, hn = find(hucs, x, y)
-        s['fips'] = f if f in main['c'] else None
-        s['huc10'] = h if h in sub['c'] else None
-        if s['fips']: names[f] = fn + ' County'; used.add(f)
-        if s['huc10']: names[h] = hn + ' (HUC-10 ' + h + ')'; used.add(h)
-    for code, name, _, _ in cty:
-        if code in main['c']: names[code] = name + ' County'; used.add(code)   # every county, for comparisons
+        if s.get('fips') in main['c']: used.add(s['fips'])
+        if s.get('huc10') in sub['c']: used.add(s['huc10'])
+    used |= {k for k in main['c'] if len(k) == 5 and k.startswith('35')}   # every county, for comparisons
     c = {k: (main['c'].get(k) or sub['c'].get(k)) for k in sorted(used)}
-    out = {'first': main['first'], 'last': main['last'], 'n': main['n'], 'h10_last': sub['last'], 'h10_n': sub['n'], 'names': names, 'c': c}
+    out = {'first': main['first'], 'last': main['last'], 'n': main['n'], 'h10_last': sub['last'], 'h10_n': sub['n'],
+           'names': {k: names.get(k, k) for k in c}, 'c': c}
     b64 = base64.b64encode(gzip.compress(json.dumps(out, separators=(',', ':')).encode(), 9, mtime=0)).decode()
     with open(os.path.join(root, 'data', 'usdm.js'), 'w', encoding='utf-8', newline='\n') as fh:
         fh.write('/* generated by tools/build_drought.py from the Drought vs Groundwater dashboard - do not edit */\n'
                  '(window.SWS_DATA = window.SWS_DATA || {})["usdm_b64"] = "' + b64 + '";\n')
+    sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+    from build_water_systems import stamp_index
     stamp_index(root, 'usdm.js')
-    D['usdm_last'] = main['last']
-    with open(data_js, 'w', encoding='utf-8') as fh:
-        fh.write(head + '= ' + json.dumps(D, separators=(',', ':'), ensure_ascii=False) + ';\n')
-    n_h = sum(1 for s in D['systems'] if s.get('huc10')); n_c = sum(1 for s in D['systems'] if s.get('fips'))
-    print(f'  {n_c} systems placed in a county, {n_h} in a HUC-10; {len(c)} areas, weeks {main["first"]} to {main["last"]}; data/usdm.js {len(b64) / 1e6:.2f} MB')
+    print(f'  {len(c)} areas, weeks {main["first"]} to {main["last"]}; data/usdm.js {len(b64) / 1e6:.2f} MB')
+    return True
 
-
-def stamp_index(root, fname):
-    """Give the data file a new ?v= in index.html, so browsers and GitHub Pages fetch the rebuilt file, not a cached one."""
-    import datetime, re
-    idx = os.path.join(root, 'index.html')
-    if not os.path.exists(idx): return
-    html = open(idx, encoding='utf-8').read()
-    v = datetime.datetime.now().strftime('%Y%m%d%H%M')
-    new = re.sub(r'data/' + re.escape(fname) + r'(\?v=[^"]*)?"', 'data/' + fname + '?v=' + v + '"', html)
-    if new != html:
-        with open(idx, 'w', encoding='utf-8', newline='') as fh: fh.write(new)
 
 if __name__ == '__main__':
     here = os.path.dirname(os.path.abspath(__file__))
     ap = argparse.ArgumentParser()
     ap.add_argument('--drought', default=os.path.join(here, '..', '..', 'drought_vs_groundwater', 'site'))
-    a = ap.parse_args()
-    run(os.path.join(here, '..'), a.drought)
+    run(os.path.join(here, '..'), ap.parse_args().drought)

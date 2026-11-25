@@ -1,0 +1,42 @@
+NM Small Water Systems Drought Tool - publishing on GitHub Pages
+
+FIRST TIME
+  1. On GitHub: New repository (for example  nm-small-water-systems ), Public, no README.
+  2. Add file > Upload files: drag in everything in this folder, folders included:
+       index.html, README.md, HOW-TO-UPLOAD.txt, css/, js/, data/, tools/
+     Commit.
+  3. Settings > Pages > Build and deployment > Source: "Deploy from a branch", Branch: main, folder: / (root). Save.
+  4. After a minute the site is at  https://<your-account>.github.io/<repository>/
+     A link to one system:      https://<your-account>.github.io/<repository>/#NM3510333
+
+UPDATING THE DATA (only after an OSE meter harvest; nothing else needs regular updating)
+  1. In OSE_Meter_Harvester:      update_explorer.bat
+  2. In nm-small-water-systems:   python tools\pumping_qc.py            (pumping and its checks only)
+                             or:  python tools\build_water_systems.py   (everything; stops without writing if a source fails)
+  3. Check:                       python tools\check_data.py
+  4. On GitHub: upload data\water-systems.js and index.html (the scripts update the data file's ?v= in it) > Commit.
+
+THIS UPDATE (Nov 23): upload index.html, css\style.css, js\app.js, data\water-systems.js, data\project-decisions.js,
+  README.md, HOW-TO-UPLOAD.txt and the tools folder. Keep data/usdm.js: the Drought Monitor history is switched off, not
+  deleted (see README).
+
+SHARING DECISIONS (candidates, well matches, pump intake depths, triggers)
+  1. On the page: Systems tab > Your choices: Save as file  (saves project-decisions.js)
+  2. Put it in the data folder, replacing the old one; in index.html change  project-decisions.js?v=...  to a new value.
+  3. Upload both. Everyone's page takes those decisions in once.
+
+ADDING SYSTEMS TO THE THORNBURG MONITORING NETWORK
+  1. Edit data\thornburg-network.js: add each PWS ID, e.g.  {pws: "NM3510333", note: "telemetry installed 2027-03"},
+  2. In index.html change  thornburg-network.js?v=...  to a new value (today's date works).
+  3. Upload both files to GitHub.
+
+SIZES
+  data/water-systems.js is about 6 MB. The build script warns over 15 MB (this project's limit).
+  GitHub's own limits: 25 MB per file uploaded in the browser, 100 MB per file in any case.
+
+WHAT THE PUBLISHED PAGE REACHES
+  Everything it fetches is public and allows other websites to read it: the NM Unified Water Data API (readings),
+  the U.S. Drought Monitor (ArcGIS Online), and the Leaflet, Chart.js and font libraries (cdnjs, Google Fonts).
+  Nothing private is in the data file: NMED, OSE, NMBGMR network and Weaver data are all public.
+  Choices people make on the page (candidates, accepted matches, intake depths, triggers) stay in their own browser
+  until someone saves them as data/project-decisions.js and uploads it.

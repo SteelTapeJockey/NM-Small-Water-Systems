@@ -1,7 +1,7 @@
 """Build data/water-systems.js for the NM Small Water Systems Drought Tool: small community water systems, their wells, each
 well's own OSE record and metered pumping, and the water-level wells at and around each system.
 
-usage:  python tools/build_water_systems.py [--harvest ../OSE_Meter_Harvester/OSE_statewide] [--out data/water-systems.js] [--max-pop N]
+usage:  python tools/build_water_systems.py [--harvest ../OSE_Meter_Harvester/OSE_statewide] [--out data/water-systems.js] [--max-pop N] [--force]
 
 Every public water system in NMED's active source layers is included (all types and sizes); the page narrows the list to the
 project's scope (community systems of up to 3,300 people, EPA's very small and small classes) by default. --max-pop limits the file.
@@ -12,9 +12,15 @@ Reads (live, all public):
   OSE New Mexico Public Water Systems       service-area outlines (by PWS ID)
   NMBGMR Collaborative Water Level Network  OSE well ID of each network well (links an OSE record to a water-level well by ID)
   NM Unified Water Data API (Weaver)        every water-level well (summary) and its trend; the page fetches readings live
+  Esri counties, USGS Watershed Boundary   the county and HUC-10 each system sits in (tools/build_areas.py)
 Reads (from the meter harvester, run on your own computer because OSE blocks cloud servers):
   annual_diversion_by_pod.csv               metered pumping per POD per OSE accounting year (diversion meters only)
+  anomalies.csv, readings.csv, meters.csv   the harvester's meter-reading screening: flagged readings and cleaned totals
+                                            (tools/pumping_qc.py; also runs on its own after a new harvest)
   perforations.csv                          screen intervals per POD (fills W2W gaps)
+
+The build stops, leaving the old data file in place, when a source fails or the counts drop sharply from the last build
+(more than DROP_LIMIT); --force writes the file anyway.
 
 How a source is matched to its own OSE well record (see MATCH_M, CONFIRM_M, the depth test):
   1. an OSE record within MATCH_M (5 m): the same well by location
@@ -34,12 +40,14 @@ OWN_M = 5            # a water-level well this close to a source is that source
 NEAR_MI = 5          # nearby water-level wells kept per system (the page offers 1-5 mi)
 NEAR_N = 40
 MAX_MB = 15           # upper limit for the data file (GitHub Pages and loading from disk)
+DROP_LIMIT = 0.15     # stop when a count falls by more than this against the last build
 WEAVER = 'https://die-pygeoapi-95715287188.us-central1.run.app/collections'
 NMED = 'https://mercator.env.nm.gov/server/rest/services/dwb/drinking_water_sources/FeatureServer'
 W2W = 'https://gis.ose.nm.gov/server_s/rest/services/PODS/W2W_Well_PODs/MapServer/0/query'
 OSE_PWS = 'https://services2.arcgis.com/qXZbWTdPDbTjl7Dy/arcgis/rest/services/New_Mexico_Public_Water_Systems/FeatureServer/0/query'
 CWLN = 'https://maps.nmt.edu/server/rest/services/Water/Water_Resources/MapServer/13/query'
-MDW_RE = re.compile(r'\b(MDWCA|MDWA|MDWUA|MDWC|MDW|MUTUAL|WUA|DWCA|MDWSA|MDWCSWA)\b|MUTUAL DOMESTIC', re.I)
+# mutual domestic water consumers and water users associations, by name (the same rule as js/app.js)
+MDW_RE = re.compile(r'\b(MDWCA|MDWA|MDWUA|MDWC|MDW|MUTUAL|WUA|DWCA|MDWSA|MDWCSWA)\b|MUTUAL DOMESTIC|WATER USERS?\W+(ASSOCIATION|ASSOC|ASSN)\b|DOMESTIC WATER CONSUMERS', re.I)
 STOP = set('MDWCA MUTUAL DOMESTIC WATER CONSUMERS CONSUMER ASSOCIATION ASSN AND SEWAGE WORKS MDWA MDWUA INC THE MDWC WUA DWCA SYSTEM SYSTEMS '
            'COMMUNITY COMPANY UTILITY UTILITIES CORP CITY TOWN VILLAGE COUNTY ESTATES PARK SUBDIVISION SERVICE SERVICES ASSOC CORPORATION '
            'DISTRICT ACRES HOMEOWNERS USERS COOP COOPERATIVE AUTHORITY REGIONAL NEW MEXICO SANITATION'.split())
@@ -123,8 +131,9 @@ def main():
     ap.add_argument('--harvest', default=os.path.join(here, '..', '..', 'OSE_Meter_Harvester', 'OSE_statewide'))
     ap.add_argument('--out', default=os.path.join(here, '..', 'data', 'water-systems.js'))
     ap.add_argument('--max-pop', type=int, default=None, help='leave out systems serving more people (default: keep all)')
-    ap.add_argument('--drought', default=os.path.join(here, '..', '..', 'drought_vs_groundwater', 'site'), help="the Drought vs Groundwater dashboard's site folder (Drought Monitor history)")
+    ap.add_argument('--force', action='store_true', help='write the data file even when a source failed or counts dropped')
     a = ap.parse_args()
+    problems = []
 
     print('NMED community water system sources…')
     # layers: 1 active groundwater sources, 0 active surface-water sources (inactive sources, layer 2, are left out)
@@ -133,7 +142,7 @@ def main():
         try:
             feats += [dict(f['attributes'], _layer=lyr) for f in query_all(f'{NMED}/{lyr}/query', '1=1', '*')]
         except Exception as e:
-            print('  layer', lyr, 'failed:', e, file=sys.stderr)
+            print('  layer', lyr, 'failed:', e, file=sys.stderr); problems.append(f'NMED source layer {lyr}: {e}')
     feats = [f for f in feats if (a.max_pop is None or (f.get('D_POPULATION_COUNT') or 0) <= a.max_pop) and f.get('LAT') and f.get('LON')]
     systems = {}
     for f in feats:
@@ -174,24 +183,14 @@ def main():
         print(f'  {min(i + 50, len(allw))}/{len(allw)} sources, {len(pods)} records', end='\r')
     print()
 
-    # ---- harvester: pumping and screens
-    pump, perf = {}, {}
-    fa = os.path.join(a.harvest, 'annual_diversion_by_pod.csv')
-    if os.path.exists(fa):
-        with open(fa, newline='', encoding='utf-8') as fh:
-            for r in csv.DictReader(fh):
-                if r['pod_file'] in pods:
-                    v = num(r['diversion_af'])
-                    if v is not None and r['year']: pump.setdefault(r['pod_file'], {})[int(float(r['year']))] = round(v, 3)
-    else:
-        print('  no harvest found at', fa, '(pumping left out)', file=sys.stderr)
+    # ---- harvester: screens (pumping and its meter screening are added by pumping_qc below)
+    perf = {}
     fp = os.path.join(a.harvest, 'perforations.csv')
     if os.path.exists(fp):
         with open(fp, newline='', encoding='utf-8') as fh:
             for r in csv.DictReader(fh):
                 if r['pod_file'] in pods and num(r['top_ft']) is not None:
                     perf.setdefault(r['pod_file'], []).append([num(r['top_ft']), num(r['bottom_ft'])])
-    harvest_through = max((y for d in pump.values() for y in d), default=None)
 
     # ---- NMBGMR network wells by OSE well ID
     cw = {}
@@ -200,7 +199,7 @@ def main():
             k = str(f['attributes'].get('OSEWellID') or '').strip().upper()
             if k and k not in ('X', 'NONE', 'NA'): cw.setdefault(k, []).append(f['attributes']['PointID'])
     except Exception as e:
-        print('  NMBGMR network failed:', e, file=sys.stderr)
+        print('  NMBGMR network failed:', e, file=sys.stderr); problems.append(f'NMBGMR network OSE IDs: {e}')
 
     def pod_out(p, d, how):
         pid = p['POD']; sc = perf.get(pid)
@@ -213,7 +212,6 @@ def main():
              'plss': p.get('PLSS_Located') == 1, 'metered': p.get('Metered') == 1, 'yield_gpm': num(p.get('EstimatedYield_GPM')),
              'log': p.get('Scanned_WellLog_Link') or ''}
         if sc: o['screens'] = sc
-        if pid in pump: o['pump'] = sorted(pump[pid].items())
         if pid.upper() in cw: o['nmbgmr'] = cw[pid.upper()]
         return {k: v for k, v in o.items() if v not in (None, '', [], False) or k in ('m', 'how')}
 
@@ -264,7 +262,7 @@ def main():
         for f in weaver_all('nm_waterlevel_trends', 'source,id,slope_per_year,trend_category,mk_p_value,first_observation_datetime,last_observation_datetime'):
             p = f['properties']; trends[(p['source'], str(p['id']))] = p
     except Exception as e:
-        print('  trends failed:', e, file=sys.stderr)
+        print('  trends failed:', e, file=sys.stderr); problems.append(f'water-level trends: {e}')
     WL, wl_idx, grid = [], {}, {}
     for f in wls:
         p, g = f['properties'], f.get('geometry') or {}
@@ -322,25 +320,56 @@ def main():
                 systems[sid]['area'] = [r for r in rings if len(r) >= 4]
                 systems[sid]['area_basis'] = f['attributes'].get('Polygon_Basis') or ''
     except Exception as e:
-        print('  service areas failed:', e, file=sys.stderr)
+        print('  service areas failed:', e, file=sys.stderr); problems.append(f'service areas: {e}')
 
-    out = {'gen': datetime.date.today().isoformat(), 'harvest_through': harvest_through,
+    out = {'gen': datetime.date.today().isoformat(),
            'wl_cols': ['source', 'id', 'name', 'lat', 'lon', 'well_depth_ft', 'readings', 'first', 'last', 'trend_ft_per_yr', 'trend_category', 'mk_p'], 'wl': WL,
            'rules': {'match_m': MATCH_M, 'confirm_m': CONFIRM_M, 'cand_m': CAND_M, 'depth': 'within 5 ft or 5 %', 'max_pop': a.max_pop, 'scope_pop': 3300, 'own_m': OWN_M, 'near_mi': NEAR_MI},
            'systems': sorted(systems.values(), key=lambda s: s['name'])}
+    # metered pumping with the harvester's meter screening, and each system's county and HUC-10
+    sys.path.insert(0, here); import pumping_qc, build_areas
+    pumping_qc.apply(out, a.harvest)
+    try:
+        build_areas.apply(out)
+    except Exception as e:
+        print('  counties / HUC-10s failed:', e, file=sys.stderr); problems.append(f'counties and HUC-10s: {e}')
+    nw = sum(len(s['wells']) for s in systems.values())
+    # stop rather than publish a damaged file: a failed source, or counts far below the last build's
+    new = counts(out)
+    old = previous_counts(a.out)
+    for k, v in new.items():
+        if old.get(k) and v < old[k] * (1 - DROP_LIMIT):
+            problems.append(f'{k}: {v} against {old[k]} in the last build')
+    if problems and not a.force:
+        print('\nNOT WRITTEN - the data file was left as it was:\n  ' + '\n  '.join(problems) + '\nRun again later, or with --force to write it anyway.', file=sys.stderr)
+        sys.exit(1)
     js = json.dumps(out, separators=(',', ':'), ensure_ascii=False)
     with open(a.out, 'w', encoding='utf-8') as fh:
         fh.write('/* generated by tools/build_water_systems.py - do not edit */\n(window.SWS_DATA = window.SWS_DATA || {})["systems"] = ' + js + ';\n')
-    nw = sum(len(s['wells']) for s in systems.values())
-    # Drought Monitor history and each system's county and HUC-10 (tools/build_drought.py)
-    if os.path.abspath(os.path.dirname(a.out)) == os.path.abspath(os.path.join(here, '..', 'data')):
-        sys.path.insert(0, here); import build_drought; build_drought.run(os.path.join(here, '..'), a.drought)
     stamp_index(os.path.join(here, '..'), 'water-systems.js')
+    print('counts:', ', '.join(f'{k} {v}' for k, v in new.items()))
     mb = os.path.getsize(a.out) / 1e6
     if mb > MAX_MB:
         print(f'WARNING: {a.out} is {mb:.1f} MB, over the {MAX_MB} MB limit. Use --max-pop to leave out larger systems, or lower NEAR_N.', file=sys.stderr)
     print(f'wrote {a.out}: {len(systems)} systems, {nw} sources; matched {n_match["5 m"]} within {MATCH_M} m and {n_match["owner and depth"]} by owner and depth; '
           f'{sum(1 for s in systems.values() for w in s["wells"] if w.get("ose", {}).get("pump"))} with metered pumping; {len(js) / 1e6:.2f} MB')
+
+
+def counts(D):
+    S = D['systems']
+    return {'systems': len(S), 'supply wells': sum(len(s['wells']) for s in S),
+            'matched OSE records': sum(1 for s in S for w in s['wells'] if w.get('ose')),
+            'records with metered pumping': sum(1 for s in S for w in s['wells'] if (w.get('ose') or {}).get('pump')),
+            'water-level wells': len(D['wl']), 'service areas': sum(1 for s in S if s.get('area')),
+            'systems placed in a HUC-10': sum(1 for s in S if s.get('huc10'))}
+
+
+def previous_counts(path):
+    try:
+        body = open(path, encoding='utf-8').read().split('["systems"] = ', 1)[1]
+        return counts(json.loads(body.rstrip().rstrip(';')))
+    except Exception:
+        return {}
 
 
 def stamp_index(root, fname):
