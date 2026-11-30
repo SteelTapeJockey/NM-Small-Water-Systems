@@ -8,7 +8,7 @@ gives each OSE record in the data file:
          as reported = OSE's Year/Amount table (diversion meters only; what annual_diversion_by_pod.csv holds)
          cleaned     = that year's posted readings summed, without the readings the harvester flags as bad for totals
                        (the same rule as the Water Use vs. Aquifer Conditions Explorer's "excluding flagged" totals)
-  anom   [[type, OSE year, read date, AF, explanation], ...]   significant anomalies, newest first (at most MAX_ANOM)
+  anom   [[type, OSE year, read date, AF, explanation], ...]   every significant anomaly, newest first
   anom_minor {type: count}                                     minor ones (estimated reads, catch-ups, backward readings)
 
 Run by build_water_systems.py, or on its own after a new harvest, without rebuilding anything else:
@@ -20,7 +20,6 @@ from collections import defaultdict
 
 BAD_FOR_TOTALS = {'NEG_CORRECTION', 'NEG_OTHER', 'ROLLOVER_SPIKE', 'SPIKE', 'IMPLAUSIBLE_RATE'}   # as in pod_explorer.py
 MINOR = {'GAP_CATCHUP', 'READING_BACKWARD', 'ESTIMATED'}
-MAX_ANOM = 25
 csv.field_size_limit(10_000_000)
 
 
@@ -63,7 +62,7 @@ def load(harvest, pods):
                     cln[p][y] -= af   # a bad reading: out of the cleaned total
                 if t in MINOR: minor[p][t] += 1; continue
                 x = (r.get('explanation') or '').strip()
-                anom[p].append([t, y, r['read_date'] or '', None if af is None else round(af, 3), x if len(x) <= 260 else x[:257] + '...'])
+                anom[p].append([t, y, r['read_date'] or '', None if af is None else round(af, 3), x])
     else:
         print('  anomalies.csv / readings.csv / meters.csv not found: pumping is shown as reported, without the screening', file=sys.stderr)
     out = {}
@@ -72,11 +71,18 @@ def load(harvest, pods):
         yrs = sorted(set(rep.get(p, {})) | set(cln.get(p, {})))
         o = {'pump': [[y, round(rep[p][y], 3) if y in rep.get(p, {}) else None,
                        round(cln[p][y], 3) if have_screen and y in cln.get(p, {}) else (round(rep[p][y], 3) if y in rep.get(p, {}) else None)] for y in yrs]}
-        if anom.get(p): o['anom'] = sorted(anom[p], key=lambda a: (a[1] or 0, a[2]), reverse=True)[:MAX_ANOM]
+        if anom.get(p): o['anom'] = sorted(anom[p], key=lambda a: (a[1] or 0, a[2]), reverse=True)
         if minor.get(p): o['anom_minor'] = dict(minor[p])
         out[p] = o
     years = [y for o in out.values() for y, *_ in o['pump']]
     return out, (max(years) if years else None)
+
+
+def harvest_date(harvest):
+    """When the harvest ran: the newest of its files. The page treats the harvest's last year as partial unless the harvest ran in a later year."""
+    t = [os.path.getmtime(os.path.join(harvest, f)) for f in ('annual_diversion_by_pod.csv', 'readings.csv') if os.path.exists(os.path.join(harvest, f))]
+    import datetime
+    return datetime.date.fromtimestamp(max(t)).isoformat() if t else None
 
 
 def records(D):
@@ -96,6 +102,7 @@ def apply(D, harvest):
         for k in ('pump', 'anom', 'anom_minor'): r.pop(k, None)
         r.update(q.get(r['pod'], {}))
     D['harvest_through'] = through
+    D['harvest_date'] = harvest_date(harvest)
     D['pump_cols'] = ['ose_year', 'reported_af', 'cleaned_af']
     n_a = sum(len(o.get('anom', [])) for o in q.values())
     print(f'  pumping: {len(q)} OSE records with meter totals, {n_a} significant meter anomalies on them')

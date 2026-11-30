@@ -38,6 +38,58 @@ Keep the folder structure as it is. `index.html` loads the other files by their 
 
 The data file is a script rather than `.json` so the page also works when opened straight from disk.
 
+## No limits on what is shown, and "Critical", Nov 30, 2026 (late)
+
+- **Nothing is cut by a count any more.** The build kept only the 40 nearest water-level wells per system (before the depth and date
+  rules), 5 unconfirmed OSE records per supply well, 25 meter anomalies per record and 260 characters of each explanation; the page
+  listed only the 12 nearest nearby wells for the chart (and none with fewer than 3 readings), left old wells with few readings off
+  the map's well layer, used at most 240 monthly values in a trend and 200,000 readings per well, took at most four depth groups in
+  the Summary, needed 5 wells for a year in the Summary's lines, left pumping changes beyond ±500% out of the statewide figures,
+  and named only 3 systems per well in a tooltip. All of these are gone. Every well within 5 mi of a system is now in the data file
+  (21,624 wells, was 12,578; 9.0 MB of the 15 MB limit). At the default 2 mi, 10 small systems that showed *none* now show a
+  nearby well (Dexter, Fambrough, Overlook, Milan, Santa Fe County West Sector and others). Years in the Summary's lines with fewer
+  than 10 wells are drawn hollow. A nearby well with fewer than 3 readings is the default chart well only when nothing else is offered.
+- **Nothing is left out for its amount.** Gallons per person per day under 20 or over 1,000 are flagged as unlikely and counted in
+  the statewide figures (medians and middle halves keep a few such values from pulling them). Two quality rules remain, each a
+  switch: readings qualified as pumping or far below the usual winter level (each system's Water levels tab), and yearly values
+  that jump more than 65 ft a year from both neighbours (the Summary; its **each well** switch draws every well's own values, and
+  they show by themselves when no group line can be drawn). Unusual pumping years (over 5 times or under a fifth of the years
+  around) count in every pumping change and period comparison and are flagged with ⚠. Nearby wells go out to 5 mi.
+- **The top level is "Critical"** (was "emergency"): Watch / Warning / Critical, same values. Triggers, filters and links saved under
+  the old name still work. The only "emergency" left is NMED's own name for an emergency-use source, shown as a well's availability.
+- **Fixes:** the partial pumping year comes from the harvest date (`harvest_date`, written by `tools/pumping_qc.py`), not the
+  browser's clock, so the half-harvested 2026 does not count as complete from 1 January; Level now is worked out again after
+  "Use these for every system" or a trigger change (it stayed at "…"); **Save as file** now saves the starting triggers
+  (`trigger_defaults`); Level now asks the API even when the data file's latest reading is old; an own well whose recorded depth
+  is far from the supply well's is marked "own well, depth differs" (Chamita, Hillsboro, Placitas Trails, Cottonwood); the Summary's
+  period comparison has the Warning band; Warning and Critical labels are readable in the dark theme; Help scrolls by keyboard;
+  outlines that fail to load are tried again.
+- **Not yet without limits:** the unconfirmed OSE records (5 per supply well) and the anomaly explanations (260 characters) in this
+  data file still come from the Nov 10 build. The build scripts no longer cut them; the next run of
+  `python tools\build_water_systems.py` (with the meter harvest) brings in all of them.
+
+## Review fixes, Nov 30, 2026 (evening)
+
+From the review in the project (`reference/review (Nov 30).md`):
+
+- **Trend test:** the Mann-Kendall test now allows for neighbouring monthly readings being alike (`mkVarFactor` in `js/app.js`).
+  Before, wells with no real trend passed p <= 0.1 in 28-77% of simulated cases (10% is correct); now 0-18% (about 10% at moderate autocorrelation), and a real decline at
+  the 1 ft/yr watch rate is still found about 89% of the time. No status in the list changed. The list's *Level ft/yr* column and
+  trend category are NMBGMR's own published figures and are not affected.
+- **Few readings:** a Warning or Critical status from fewer than 12 readings (`THIN_N`) keeps its level but is marked "few readings" in
+  the list, on the system page and in the export.
+- **Level now shows its well:** a small note under each status says *own well* or *nearby N mi*; *depth ?* means none of the system's
+  supply wells has a recorded depth, so the nearby well's depth could not be compared (nearby wells of any depth are offered then).
+  The screening CSV has a new column `water_level_now_from`.
+- **One chart-well rule** for the list, the CSV and the system page: an own well measured since the chosen year, else the best
+  recent nearby well; an own well with no recent reading only when nothing recent is near.
+- **Live readings** are read as `tools/build_levels.py` reads them: depth to water only, no empty values (an empty value is not 0 ft),
+  and between -50 and 3,000 ft. The "current" cut-off uses the local date.
+- **Offline helper (`sw.js`):** the app's own files fall back to the kept copy after 8 seconds on a weak signal. Live readings are
+  never swapped for an old copy because the service is slow.
+- **Gallons per person per day:** the Pumping tab also compares a system with the systems that have every supply well metered. The
+  CSV has `gpcd_higher_than_pct_of_fully_metered_systems`. Low figures still stay in the all-systems comparison.
+
 ## Changes on Nov 30, 2026
 
 The phone version (briefly a separate copy, "TDR Dashboard", in `Downloads\nm-small-water-systems-mobile`) is merged back in: one tool, one site, the phone layout at 900 px and less, installable on a phone. Its logic changes, made the same day:
@@ -125,12 +177,12 @@ keying errors. One Fort Sumner well's 2024 total in OSE's year table is −2,810
   implausible rates). The page uses the cleaned totals and keeps OSE's figure for comparison.
 - Each record's significant anomalies (type, year, amount, the harvester's explanation) go into the data file; minor ones are counted.
 - The page adds checks on each system's totals: a last metered year more than 3 years ago; gallons per person per day below 20 or
-  above 500; a latest year left out when a meter that reported the year before has no figure; and unusual years, more than 5 times
+  above 1,000; a latest year left out when a meter that reported the year before has no figure; and unusual years, more than 5 times
   or less than a fifth of the system's usual total in the four years either side (often a missed or doubled reading the meter
   screening could not see). Every year stays in the chart and the tables; flags only mark them.
 - The pumping change keeps as much of the record as stays comparable: the latest three years against the three before; failing
   that, two against two; ending in the latest year or the one before. Only the meters that reported in every one of those years
-  count, and no unusual year may fall inside. This gives a change for 100 of the 132 metered small community systems (86 with the
+  count; an unusual year inside counts and is flagged (since Nov 30, late). This gives a change for 100 of the 132 metered small community systems (86 with the
   earlier rule of six years on every meter), with none beyond ±200%.
 - ⚠ marks systems and years with something to check. The Pumping tab lists every check and flagged reading; **Pumping checks (CSV)**
   lists them for every system listed. The rules are in Help.
@@ -196,9 +248,9 @@ Laid out like the NMOSE POD Explorer: the left panel chooses the systems, the ma
   - Water levels over time by well-depth group (less than 100, 100–300, 300–600 and 600+ ft by default, editable). Depth stands in
     for the aquifer a well draws on, so shallow and deep wells are not mixed. Each group is fitted by median polish, as in the
     Drought vs Groundwater Level Dashboard's matched-wells method.
-  - Two periods compared, well by well. This gives the share of wells falling faster than the watch and emergency rates. Pumping
-    in the same periods counts every metered system with a figure in both: each meter is averaged over the years it has (partial
-    and unusual years left out), systems with gaps are marked "partial", and systems with figures in only one period are counted and
+  - Two periods compared, well by well. This gives the share of wells falling faster than the watch and critical rates. Pumping
+    in the same periods counts every metered system with a figure in both: each meter is averaged over the years it has (the partial
+    year left out; unusual years count, flagged), systems with gaps are marked "partial", and systems with figures in only one period are counted and
     listed in the CSV, not dropped. **Only complete records** narrows it to systems reporting every year on every meter.
   - **Pumping compared with the state:** for each group of the systems listed, the median and middle half of gallons per
     person per day, the pumping change and the latest year's acre-feet, against all metered small and very small community
@@ -210,8 +262,8 @@ Laid out like the NMOSE POD Explorer: the left panel chooses the systems, the ma
   **Reset all** (top bar: both, plus panel sizes). None of them touches your candidates, matches, intake depths or triggers.
 - **Compared with the state** (each system's Pumping tab): where the system's gallons per person per day, pumping change and
   latest year's acre-feet fall among all metered small and very small community systems in New Mexico, and among its own EPA size
-  class: median, middle half, and "higher than x% of them", with a strip for each. Only figures over 1,000 gallons per
-  person per day are left out of the statewide figures; low ones stay in. The screening CSV carries the two ranks.
+  class: median, middle half, and "higher than x% of them", with a strip for each. Every figure counts; under 20 or over 1,000
+  gallons per person per day is flagged as unlikely. The screening CSV carries the two ranks.
 - **Level now** in the list is each listed system's water-level status at its default chart well with its own triggers, worked out
   live a few systems at a time.
 - **Precipitation comparison:** the best of 15 periods is tested against 300 tries with the years of precipitation shuffled; a link
@@ -245,9 +297,9 @@ The page uses these words the same way everywhere (list, map, system page, CSVs,
 | OSE well record | The State Engineer's Waters-to-Wells record matched to a supply well: owner, depth, screen, meter readings |
 | Nearby well | A well with water-level readings near the system that is not one of its supply wells |
 | Monitoring | Per system: **supply well** (one of its supply wells has a reading in or after the chosen year), **nearby only** (only a nearby well within the chosen distance does), **none** |
-| Chart well | The well a system's page charts: a monitored supply well, else the nearest nearby well that counts |
+| Chart well | The well a system's page charts: an own supply well measured since the chosen year, else the best recent nearby well that counts (same unit and similar depth, then similar depth, then any) |
 | Depth unknown | A water-level well with no depth in any source; it doesn't count as monitoring unless *Count nearby wells of unknown depth* is on, but stays on the map (hollow triangle) and in the chart list |
-| Not significant | The water is falling faster than a trigger rate, but the Mann-Kendall test can't tell the trend from scatter in the readings (p > 0.1) |
+| Not significant | The water is falling faster than a trigger rate, but the Mann-Kendall test (which allows for neighbouring readings being alike) can't tell the trend from scatter in the readings (p > 0.1) |
 
 Map: circles are systems (dark blue = supply well monitored, light blue = nearby only, purple = none; size = people served; white =
 another system not in the list). For the selected system, diamonds are its supply wells (blue = has water-level readings, white =
@@ -270,11 +322,11 @@ and the Drought Monitor.
 - Pumping counts only the supply wells with a matched, metered OSE record. Systems with unmatched or unmetered supply wells pump more than shown.
 - Triggers (the proposal sets no numbers; starting values from the project lead, Nov 2026, to be set with each system's operator):
   - **Water-level trend** over the last 10 years of readings (Theil-Sen, with a Mann-Kendall test, p <= 0.1): watch when falling
-    faster than 1 ft/yr, warning faster than 2 ft/yr, emergency faster than 5 ft/yr. A trend past a limit that fails the test is **not
+    faster than 1 ft/yr, warning faster than 2 ft/yr, critical faster than 5 ft/yr. A trend past a limit that fails the test is **not
     significant**, its own status between normal and watch, never "normal": the decline may be real, but the readings can't confirm it.
     (Changed Nov 30, 2026. Until then a failed test gave Normal; the desktop tool still does.)
   - **Close to the bottom** (supply wells only): watch when the water is within 20% of the well's total depth from the bottom,
-    warning within 10%, emergency within 5%. Total depth from the OSE well record, else NMED, else the water-level well; a pump intake depth replaces it
+    warning within 10%, critical within 5%. Total depth from the OSE well record, else NMED, else the water-level well; a pump intake depth replaces it
     when one is entered. Nothing is guessed.
   - The status is the more severe of the two. The time-of-year range on the chart is context only.
   - **Changing them:** for one system, type into its trigger table (Water levels tab); its own values show outlined, and **Back

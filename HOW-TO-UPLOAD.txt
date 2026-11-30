@@ -33,6 +33,14 @@ CHANGING THE STARTING TRIGGERS FOR EVERY SYSTEM
   On the page: any system > Water levels > set the trigger table > Use these for every system.
   Then Systems tab > Save as file, and upload project-decisions.js as in SHARING DECISIONS below.
 
+THIS UPDATE (Nov 30, late: no limits on what is shown, "Critical"): nothing from Nov 30 has been uploaded yet, so upload the
+  whole folder (everything listed under FIRST TIME, step 2). New since the evening: data\water-systems.js (every well within 5 mi),
+  data\levels-annual.js, js\app.js, css\style.css, index.html, README.md, HOW-TO-UPLOAD.txt, tools\build_water_systems.py,
+  tools\pumping_qc.py.
+
+REVIEW FIXES (Nov 30 evening): js/app.js, sw.js, css/style.css, index.html, README.md and HOW-TO-UPLOAD.txt changed again; they are the
+  same files as in the next paragraph, so one upload of that list covers both. See "Review fixes" in README.md.
+
 THIS UPDATE (Nov 30: logic changes, and the phone layout merged in): upload index.html, css\style.css, js\app.js,
   README.md, HOW-TO-UPLOAD.txt, manifest.webmanifest (new), sw.js (new), the icons folder (new), data\water-systems.js (well depths
   and geologic units added), data\unit-families.js (new) and the tools folder (fill_wl_depths.py and fill_geology.py are new;
@@ -54,7 +62,7 @@ ADDING SYSTEMS TO THE THORNBURG MONITORING NETWORK
   3. Upload both files to GitHub.
 
 SIZES
-  data/water-systems.js is about 6 MB, data/levels-annual.js under 1 MB. The build script warns over 15 MB (this project's limit).
+  data/water-systems.js is about 9 MB, data/levels-annual.js about 1.4 MB. The build script warns over 15 MB (this project's limit).
   GitHub's own limits: 25 MB per file uploaded in the browser, 100 MB per file in any case.
 
 WHAT THE PUBLISHED PAGE REACHES

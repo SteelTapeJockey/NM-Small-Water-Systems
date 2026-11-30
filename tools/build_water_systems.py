@@ -36,11 +36,9 @@ import argparse, csv, datetime, json, math, os, re, sys, time, urllib.parse, url
 
 MATCH_M = 5          # distance alone
 CONFIRM_M = 250      # with owner name and well depth both agreeing
-CAND_M = 250         # unconfirmed candidates listed up to this distance
-CAND_N = 5
+CAND_M = 250         # unconfirmed candidates: every one up to this distance is listed
 OWN_M = 5            # a water-level well this close to a source is that source
-NEAR_MI = 5          # nearby water-level wells kept per system (the page offers 1-5 mi)
-NEAR_N = 40
+NEAR_MI = 5          # every water-level well within this distance of a system is kept (the page offers 1-5 mi); no count limit
 MAX_MB = 15           # upper limit for the data file (GitHub Pages and loading from disk)
 DROP_LIMIT = 0.15     # stop when a count falls by more than this against the last build
 WEAVER = 'https://die-pygeoapi-95715287188.us-central1.run.app/collections'
@@ -246,7 +244,7 @@ def main():
                 cands.append(c)
             # most plausible first: owner and depth, then either, then distance
             cands.sort(key=lambda c: (-(c['owner_match'] + c['depth_match']), c['m']))
-            if cands: w['cand'] = cands[:CAND_N]
+            if cands: w['cand'] = cands
 
     # ---- water-level wells (Weaver): the system's own (within OWN_M of a source, or the NMBGMR network well with the source's
     # OSE well ID) and nearby wells within NEAR_MI miles
@@ -303,7 +301,7 @@ def main():
                     own[i] = [i, round(metres(w['lat'], w['lon'], WL[i][3], WL[i][4]), 1), 'OSE well ID ' + o['pod'], wi]
         for i in own: near.pop(i, None)
         s['own'] = sorted(own.values(), key=lambda r: WL[r[0]][8], reverse=True)
-        s['near'] = sorted(near.values(), key=lambda r: r[1])[:NEAR_N]
+        s['near'] = sorted(near.values(), key=lambda r: r[1])
         used_wl.update(r[0] for r in s['own']); used_wl.update(r[0] for r in s['near'])
     # keep only the wells the systems refer to, renumbered
     keep = sorted(used_wl); remap = {o: n for n, o in enumerate(keep)}
@@ -364,7 +362,7 @@ def main():
     print('counts:', ', '.join(f'{k} {v}' for k, v in new.items()))
     mb = os.path.getsize(a.out) / 1e6
     if mb > MAX_MB:
-        print(f'WARNING: {a.out} is {mb:.1f} MB, over the {MAX_MB} MB limit. Use --max-pop to leave out larger systems, or lower NEAR_N.', file=sys.stderr)
+        print(f'WARNING: {a.out} is {mb:.1f} MB, over the {MAX_MB} MB limit. Use --max-pop to leave out larger systems, or lower NEAR_MI.', file=sys.stderr)
     print(f'wrote {a.out}: {len(systems)} systems, {nw} sources; matched {n_match["5 m"]} within {MATCH_M} m and {n_match["owner and depth"]} by owner and depth; '
           f'{sum(1 for s in systems.values() for w in s["wells"] if w.get("ose", {}).get("pump"))} with metered pumping; {len(js) / 1e6:.2f} MB')
     # the yearly water levels for the Summary tab are tied to this file's list of wells, so they are rebuilt with it
