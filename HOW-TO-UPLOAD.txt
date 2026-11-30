@@ -33,10 +33,10 @@ CHANGING THE STARTING TRIGGERS FOR EVERY SYSTEM
   On the page: any system > Water levels > set the trigger table > Use these for every system.
   Then Systems tab > Save as file, and upload project-decisions.js as in SHARING DECISIONS below.
 
-THIS UPDATE (Nov 30, late: no limits on what is shown, "Critical"): nothing from Nov 30 has been uploaded yet, so upload the
-  whole folder (everything listed under FIRST TIME, step 2). New since the evening: data\water-systems.js (every well within 5 mi),
-  data\levels-annual.js, js\app.js, css\style.css, index.html, README.md, HOW-TO-UPLOAD.txt, tools\build_water_systems.py,
-  tools\pumping_qc.py.
+LATEST (Nov 30, after the 2:51 pm upload): upload index.html, js\app.js, css\style.css, README.md and HOW-TO-UPLOAD.txt.
+  (The rest of the folder went up at 2:51 pm and has not changed since.)
+
+EARLIER (Nov 30, late: no limits on what is shown, "Critical"): uploaded at 2:51 pm with the whole folder.
 
 REVIEW FIXES (Nov 30 evening): js/app.js, sw.js, css/style.css, index.html, README.md and HOW-TO-UPLOAD.txt changed again; they are the
   same files as in the next paragraph, so one upload of that list covers both. See "Review fixes" in README.md.

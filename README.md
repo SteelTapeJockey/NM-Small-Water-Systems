@@ -57,6 +57,9 @@ The data file is a script rather than `.json` so the page also works when opened
   around) count in every pumping change and period comparison and are flagged with ⚠. Nearby wells go out to 5 mi.
 - **The top level is "Critical"** (was "emergency"): Watch / Warning / Critical, same values. Triggers, filters and links saved under
   the old name still work. The only "emergency" left is NMED's own name for an emergency-use source, shown as a well's availability.
+- **One system at a time, several wells per chart:** selecting a system narrows the Systems tab, the Summary and their CSVs to it;
+  **✕ Clear selection** brings back every system listed. The Water levels tab can add any number of other wells to the chart for
+  comparison (the status stays with the chosen well).
 - **Fixes:** the partial pumping year comes from the harvest date (`harvest_date`, written by `tools/pumping_qc.py`), not the
   browser's clock, so the half-harvested 2026 does not count as complete from 1 January; Level now is worked out again after
   "Use these for every system" or a trigger change (it stayed at "…"); **Save as file** now saves the starting triggers
