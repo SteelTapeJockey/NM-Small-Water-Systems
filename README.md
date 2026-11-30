@@ -23,15 +23,63 @@ Keep the folder structure as it is. `index.html` loads the other files by their 
 | `data/water-systems.js` | Systems, their supply wells and OSE records, metered pumping, and the wells with water-level readings at and around each system | yes |
 | `data/thornburg-network.js` | The Thornburg Monitoring network: PWS IDs of the project's own monitored systems (edited by hand; empty for now) | yes |
 | `data/project-decisions.js` | Shared decisions: candidates, well matches, pump intake depths and triggers, saved from the page (empty until someone saves theirs) | yes |
-| `tools/build_water_systems.py` | Rebuilds `data/water-systems.js` (runs the two scripts below too) | no |
+| `data/levels-annual.js` | One median depth to water per well per calendar year, for the Summary tab (built for one `water-systems.js`; loaded only when the tab opens) | yes |
+| `manifest.webmanifest`, `icons/` | The name and icons for installing it on a phone's home screen | yes |
+| `sw.js` | The offline helper for the installed app (fetches fresh first, keeps the last copy) | yes |
+| `tools/build_water_systems.py` | Rebuilds `data/water-systems.js` (runs the five scripts below too) | no |
 | `tools/pumping_qc.py` | Metered pumping with the OSE Meter Harvester's meter screening; also runs on its own after a new harvest | no |
 | `tools/build_areas.py` | Places each system in a county and a HUC-10 watershed | no |
+| `tools/build_levels.py` | Rebuilds `data/levels-annual.js` from every reading in the NM Unified Water Data API (about a minute) | no |
 | `tools/check_data.py` | Checks the files before uploading | no |
+| `tools/fill_geology.py` | Adds the geologic unit (aquifer) of water-level and supply wells from NMBGMR and USGS records, with the USGS names (run by the full build; also on its own) | no |
+| `data/unit-families.js` | Geologic units that count as one aquifer when matching nearby wells (edited by hand; now: basin fill) | yes |
+| `tools/fill_wl_depths.py` | Fills the depths of water-level wells that the water-level summary leaves blank, from five other sources (run by the full build; also on its own) | no |
 | `data/usdm.js`, `tools/build_drought.py` | The Drought Monitor history and its build script: switched off, kept to turn back on | no |
 
 The data file is a script rather than `.json` so the page also works when opened straight from disk.
 
+## Changes on Nov 30, 2026
+
+The phone version (briefly a separate copy, "TDR Dashboard", in `Downloads\nm-small-water-systems-mobile`) is merged back in: one tool, one site, the phone layout at 900 px and less, installable on a phone. Its logic changes, made the same day:
+
+- **Not significant:** a water level falling faster than a trigger rate whose trend fails the Mann-Kendall test (p > 0.1) now shows
+  *not significant*, its own status between normal and watch, instead of Normal (Bluewater Lake, for one).
+- **Triggers:** warning added at 2 ft/yr and within 10% of the bottom; watch for the bottom moved from 10% to 20%. **Use these for
+  every system** on any system's trigger table sets the starting values for all systems; they are saved with Your choices.
+- **Well depths:** `tools/fill_wl_depths.py` fills 716 of the 3,679 missing depths of water-level wells. Wells still without a depth
+  don't count as monitoring unless **Count nearby wells of unknown depth** is on; they stay on the map (hollow triangles) and in the
+  chart list.
+- **Geologic units:** `tools/fill_geology.py` adds each well's unit from NMBGMR and USGS records. A nearby well of similar depth in a
+  different unit doesn't count; one in the same unit, group or family (`data/unit-families.js`, now basin fill) still needs a
+  similar depth.
+- **Pumping:** the comparison of two periods counts every metered system with figures in both (each meter averaged over its
+  years); the per-system change falls back to that when no full run exists; **Pumping compared with the state** (Summary) and
+  **Compared with the state** (each Pumping tab) give the statewide median and middle half, and where each system falls.
+  The implausibly-high check is now over 1,000 gallons per person per day (was 500).
+- **Touch screens:** hover notes show in a bubble on a tap (or press and hold on a button or row). The theme button is an icon.
+- **Contrast:** grey, orange and blue text darkened slightly to pass WCAG AA.
+
 ## Where the data comes from
+
+**Geologic units (Nov 30, 2026):** a nearby well stands in for a system's supply wells only if it taps the same aquifer.
+`tools/fill_geology.py` adds the geologic unit where NMBGMR (FormationZone, 5,155 wells) or USGS (aquifer_code) records it: 8,791 of
+the 12,578 water-level wells, and 126 supply wells (85 through a water-level well at the supply well, 41 through the NMBGMR record of
+its OSE well). Units are USGS geologic-unit codes, compared on their four letters (agencies use different age digits for the same
+unit), with formations named "... of X Group" counted with X Group, and families of units counted as one in `data/unit-families.js`
+(now basin fill: Santa Fe Group, Tesuque, Chamita, Quaternary-Tertiary basin fill, alluvium, bolson, pediment and terrace deposits).
+Where both are known, a nearby well in a different unit doesn't count, even at a similar depth; a well in the same unit still needs
+a similar depth (the user's rule, Nov 30: units only rule wells out, never in). Of the small community systems, 44 have a
+supply-well unit. The switch is **Match by
+geologic unit where it's recorded** in Filters (on).
+
+**Well depths (Nov 30, 2026):** depth is what decides whether a nearby well is "of a similar depth" (the stand-in for the same
+aquifer). The NM Unified Water Data API has no depth for 3,679 of the 12,578 water-level wells. `tools/fill_wl_depths.py` looks in
+five other places, in this order: NMBGMR's well records (All Projects and the Collaborative Water Level Network, by point ID), the
+same API's water-quality summaries, USGS site records (USGS Water Data API; ST2 wells named by their USGS site number too), the OSE
+record whose ID NMBGMR gives, and OSE records at the same spot (within 5 m, then within 30 m since many sites are located only to the
+nearest second), the last two only when every OSE record that close agrees on the depth. That found 716 (USGS 447, OSE within 30 m 205,
+OSE within 5 m 55, OSE by ID 7, NMBGMR 2); 2,963 still have none in any source, mostly USGS sites without a depth on file and county
+and city monitoring wells. The page names where each filled depth came from.
 
 Built into `data/water-systems.js` (rebuild after each OSE meter harvest):
 
@@ -51,6 +99,11 @@ Built into `data/water-systems.js` (rebuild after each OSE meter harvest):
 - **OSE service-area outlines** and the **NMBGMR Collaborative Water Level Network**. The network's OSE well IDs link a supply well's OSE
   record to its water-level readings.
 - **NM Unified Water Data API:** every well with water-level readings within 5 miles of a system, with its record dates and trend.
+- **Yearly water levels** (`data/levels-annual.js`, `tools/build_levels.py`): the same wells' readings, read in bulk. Readings
+  qualified as pumping or affected are left out, and so are readings more than 25 ft (and 4 robust SDs) below the well's usual
+  winter level, the same two rules as the page. What is left is reduced to one median per well per calendar year. This is the
+  history behind the Summary tab, so it never has to be current. Rebuilding it adds the latest years. The file records which
+  `water-systems.js` it was built for, and the page and `check_data.py` refuse a mismatched one.
 
 Fetched live when the page is used:
 
@@ -102,7 +155,9 @@ Nothing needs regular updating. After an OSE meter harvest (`update_explorer.bat
 
 ```
 python tools/pumping_qc.py                             # just the pumping and its checks, from ../OSE_Meter_Harvester/OSE_statewide
-python tools/build_water_systems.py                    # or everything: systems, matches, wells, areas, pumping
+python tools/build_water_systems.py                    # or everything: systems, matches, wells, areas, pumping, well depths
+python tools/fill_wl_depths.py                         # just the missing depths of water-level wells (a few minutes; any time)
+python tools/fill_geology.py                           # just the geologic units of the wells (a few minutes; any time)
 python tools/build_water_systems.py --harvest PATH --out data/water-systems.js --max-pop 3300   # optional: leave out larger systems
 python tools/check_data.py                             # then check the files before uploading
 ```
@@ -128,18 +183,52 @@ Laid out like the NMOSE POD Explorer: the left panel chooses the systems, the ma
   wells are, using the county and HUC-10 the build script placed each system in), an area drawn on the map, or an uploaded GeoJSON or
   KML boundary; plus a text search. County and HUC-8 outlines can be shown here.
 - **Left, Filters:** network (Small community, All systems, **Thornburg Monitoring**), mutual domestic and water users
-  associations, size, type, NMED office, metered pumping (including "with checks to make"), candidates, the monitoring rule (distance
-  and year) with check boxes for each monitoring class, this week's Drought Monitor category, and the water level now. Each check box
+  associations, size, type, NMED office, metered pumping (including "with checks to make"), candidates, the monitoring rule (distance,
+  year, depth: a nearby well counts only within 30% of a supply well's depth, 0 = any depth; and **Count nearby wells of unknown
+  depth**, off by default, see below) with check boxes for each monitoring class, this week's Drought Monitor category, and the water level now. Each check box
   shows how many systems it would add.
-- **Right:** **Systems** (the list, sortable, with the CSVs and your choices), then **Overview** (facts and supply wells), **Water
+- **Data:** **Systems** (the list, sortable, with the CSVs and your choices), **Summary** (below), then **Overview** (facts and supply wells), **Water
   levels** (hydrograph, status and triggers), **Precipitation** (precipitation, the drought indicator and the comparison with the water
   level) and **Pumping** (with its data checks) for the selected system. Print summary prints all four.
+- **Summary** covers the systems listed, which is all of New Mexico unless an area or filters are chosen. It has four parts:
+  - The systems by county, HUC-8, NMED office, size, type or supply-well depth: people, monitoring, Level now, this week's drought
+    and metered pumping.
+  - Water levels over time by well-depth group (less than 100, 100–300, 300–600 and 600+ ft by default, editable). Depth stands in
+    for the aquifer a well draws on, so shallow and deep wells are not mixed. Each group is fitted by median polish, as in the
+    Drought vs Groundwater Level Dashboard's matched-wells method.
+  - Two periods compared, well by well. This gives the share of wells falling faster than the watch and emergency rates. Pumping
+    in the same periods counts every metered system with a figure in both: each meter is averaged over the years it has (partial
+    and unusual years left out), systems with gaps are marked "partial", and systems with figures in only one period are counted and
+    listed in the CSV, not dropped. **Only complete records** narrows it to systems reporting every year on every meter.
+  - **Pumping compared with the state:** for each group of the systems listed, the median and middle half of gallons per
+    person per day, the pumping change and the latest year's acre-feet, against all metered small and very small community
+    systems in New Mexico (statewide, whatever is chosen).
+  - Metered pumping by year, optionally limited to systems that reported every year.
+
+  Every part has a CSV.
+- **Resets:** **Reset area & filters** (foot of the left panel), **Reset map** (by the basemap: layers, basemap and view) and
+  **Reset all** (top bar: both, plus panel sizes). None of them touches your candidates, matches, intake depths or triggers.
+- **Compared with the state** (each system's Pumping tab): where the system's gallons per person per day, pumping change and
+  latest year's acre-feet fall among all metered small and very small community systems in New Mexico, and among its own EPA size
+  class: median, middle half, and "higher than x% of them", with a strip for each. Only figures over 1,000 gallons per
+  person per day are left out of the statewide figures; low ones stay in. The screening CSV carries the two ranks.
 - **Level now** in the list is each listed system's water-level status at its default chart well with its own triggers, worked out
   live a few systems at a time.
 - **Precipitation comparison:** the best of 15 periods is tested against 300 tries with the years of precipitation shuffled; a link
   is reported only when a match as strong came up in 5% of the tries or fewer (otherwise "could be chance").
 - Both panels resize from their inner edge and hide with ‹ / ›. The link (Copy link) carries the system, a county or watershed area,
   and the filters; drawn and uploaded areas are remembered in the browser only.
+- **Phones and narrow tablets** (900 px wide or less): one view at a time, chosen in a bar at the bottom: **Choose** (area and
+  filters), **Map** and **Data** (the list, the Summary and the system's tabs). Tapping a system on the map selects it and shows its
+  name at the foot of the map with **Details**; tapping a well charts it. Copy link and Reset all are under ⋯ in the top bar. The tabs
+  scroll sideways, the list keeps the system names in place while its other columns scroll, and text boxes use 16 px text so phones
+  don't zoom in on them. Between 901 and 1,280 px the panels start narrower so the map keeps some room. Wider screens are unchanged.
+  On touch screens the hover notes (the `title` text on cells and buttons) show in a bubble: tap a value, label or heading, or press
+  and hold a button or a row.
+- **Installing on a phone:** from the published site, *Add to Home Screen* (iPhone or iPad: Safari › Share) or *Install app*
+  (Android: Chrome › ⋮). It opens full screen with its own icon, named "SWS Drought" (`manifest.webmanifest`, `icons/`). `sw.js`,
+  the offline helper, always fetches fresh files and readings first and keeps the last copy for when the signal drops; nothing in
+  it needs updating. It works only on the https site, not from disk.
 
 ### Thornburg Monitoring
 
@@ -156,11 +245,13 @@ The page uses these words the same way everywhere (list, map, system page, CSVs,
 | OSE well record | The State Engineer's Waters-to-Wells record matched to a supply well: owner, depth, screen, meter readings |
 | Nearby well | A well with water-level readings near the system that is not one of its supply wells |
 | Monitoring | Per system: **supply well** (one of its supply wells has a reading in or after the chosen year), **nearby only** (only a nearby well within the chosen distance does), **none** |
-| Chart well | The well a system's page charts: a monitored supply well, else the nearest nearby well |
+| Chart well | The well a system's page charts: a monitored supply well, else the nearest nearby well that counts |
+| Depth unknown | A water-level well with no depth in any source; it doesn't count as monitoring unless *Count nearby wells of unknown depth* is on, but stays on the map (hollow triangle) and in the chart list |
+| Not significant | The water is falling faster than a trigger rate, but the Mann-Kendall test can't tell the trend from scatter in the readings (p > 0.1) |
 
 Map: circles are systems (dark blue = supply well monitored, light blue = nearby only, purple = none; size = people served; white =
 another system not in the list). For the selected system, diamonds are its supply wells (blue = has water-level readings, white =
-none), light-blue triangles are nearby wells, a black ring marks the chart well, plus its OSE service area and a dashed circle at the
+none), light-blue triangles are nearby wells (hollow: depth unknown, not counted), a black ring marks the chart well, plus its OSE service area and a dashed circle at the
 chosen distance around each supply well. Blues and purple were chosen so they don't clash with the yellow-to-red of the status levels
 and the Drought Monitor.
 
@@ -177,9 +268,20 @@ and the Drought Monitor.
   in `index.html`, and upload both. Everyone's page takes the file's decisions in once (and again whenever it changes); later changes
   in a browser stay that browser's own. **Load a file** takes in a file someone sent. Filters and the selected system stay per browser.
 - Pumping counts only the supply wells with a matched, metered OSE record. Systems with unmatched or unmetered supply wells pump more than shown.
-- Trigger values are starting points, to be set with each system's operator. The page's Help explains every rule.
-- No pump depth is guessed. Until a pump intake depth is entered for a well, "water above the pump" uses the bottom of the screen (OSE
-  well log), else the bottom of the well, and the page labels it that way.
+- Triggers (the proposal sets no numbers; starting values from the project lead, Nov 2026, to be set with each system's operator):
+  - **Water-level trend** over the last 10 years of readings (Theil-Sen, with a Mann-Kendall test, p <= 0.1): watch when falling
+    faster than 1 ft/yr, warning faster than 2 ft/yr, emergency faster than 5 ft/yr. A trend past a limit that fails the test is **not
+    significant**, its own status between normal and watch, never "normal": the decline may be real, but the readings can't confirm it.
+    (Changed Nov 30, 2026. Until then a failed test gave Normal; the desktop tool still does.)
+  - **Close to the bottom** (supply wells only): watch when the water is within 20% of the well's total depth from the bottom,
+    warning within 10%, emergency within 5%. Total depth from the OSE well record, else NMED, else the water-level well; a pump intake depth replaces it
+    when one is entered. Nothing is guessed.
+  - The status is the more severe of the two. The time-of-year range on the chart is context only.
+  - **Changing them:** for one system, type into its trigger table (Water levels tab); its own values show outlined, and **Back
+    to the starting values** drops them. For every system, set the table and tap **Use these for every system**. The starting values
+    are kept in the browser and saved with **Save as file** as `trigger_defaults` in `project-decisions.js`, so uploading that file
+    gives everyone the same ones. The values in the code (`TRIG_DEFAULT` in `js/app.js`) apply until then. (Nov 30, 2026: warning
+    set at 2 ft/yr and 10%, watch for the bottom moved from 10% to 20%.)
 - Every file link in `index.html` carries `?v=`, and the build scripts update it for the data files. Browsers and GitHub Pages then
   fetch the new file instead of a cached one. When `js/app.js` or `css/style.css` changes, change their `?v=` too.
 - A link with `#<PWS ID>` (for example `index.html#NM3510333`) opens that system.

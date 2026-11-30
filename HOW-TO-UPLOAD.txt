@@ -3,21 +3,44 @@ NM Small Water Systems Drought Tool - publishing on GitHub Pages
 FIRST TIME
   1. On GitHub: New repository (for example  nm-small-water-systems ), Public, no README.
   2. Add file > Upload files: drag in everything in this folder, folders included:
-       index.html, README.md, HOW-TO-UPLOAD.txt, css/, js/, data/, tools/
+       index.html, manifest.webmanifest, sw.js, README.md, HOW-TO-UPLOAD.txt, css/, js/, data/, icons/, tools/
      Commit.
   3. Settings > Pages > Build and deployment > Source: "Deploy from a branch", Branch: main, folder: / (root). Save.
   4. After a minute the site is at  https://<your-account>.github.io/<repository>/
      A link to one system:      https://<your-account>.github.io/<repository>/#NM3510333
 
+ON A PHONE
+  Open the site, then add it to the home screen (iPhone/iPad: Safari > Share > Add to Home Screen; Android: Chrome > menu >
+  Install app). It opens full screen as "SWS Drought". New uploads reach installed phones the next time they open with a signal.
+
 UPDATING THE DATA (only after an OSE meter harvest; nothing else needs regular updating)
   1. In OSE_Meter_Harvester:      update_explorer.bat
   2. In nm-small-water-systems:   python tools\pumping_qc.py            (pumping and its checks only)
-                             or:  python tools\build_water_systems.py   (everything; stops without writing if a source fails)
+                             or:  python tools\build_water_systems.py   (everything, yearly water levels included; stops
+                                                                        without writing if a source fails)
   3. Check:                       python tools\check_data.py
-  4. On GitHub: upload data\water-systems.js and index.html (the scripts update the data file's ?v= in it) > Commit.
+  4. On GitHub: upload data\water-systems.js, data\levels-annual.js and index.html (the scripts update the ?v= in it) > Commit.
+  The yearly water levels for the Summary tab can also be refreshed on their own, whenever convenient (about a minute):
+                                  python tools\build_levels.py   then upload data\levels-annual.js and index.html
+  The well depths and geologic units can also be looked up again on their own (a few minutes each; any time):
+                                  python tools\fill_wl_depths.py
+                                  python tools\fill_geology.py     then upload data\water-systems.js and index.html
 
-THIS UPDATE (Nov 23): upload index.html, css\style.css, js\app.js, data\water-systems.js, data\project-decisions.js,
-  README.md, HOW-TO-UPLOAD.txt and the tools folder. Keep data/usdm.js: the Drought Monitor history is switched off, not
+CHANGING WHICH GEOLOGIC UNITS COUNT AS ONE AQUIFER
+  Edit data\unit-families.js, change  unit-families.js?v=...  in index.html, and upload both.
+
+CHANGING THE STARTING TRIGGERS FOR EVERY SYSTEM
+  On the page: any system > Water levels > set the trigger table > Use these for every system.
+  Then Systems tab > Save as file, and upload project-decisions.js as in SHARING DECISIONS below.
+
+THIS UPDATE (Nov 30: logic changes, and the phone layout merged in): upload index.html, css\style.css, js\app.js,
+  README.md, HOW-TO-UPLOAD.txt, manifest.webmanifest (new), sw.js (new), the icons folder (new), data\water-systems.js (well depths
+  and geologic units added), data\unit-families.js (new) and the tools folder (fill_wl_depths.py and fill_geology.py are new;
+  build_water_systems.py runs them). If the Nov 29 update was never
+  uploaded, upload data\levels-annual.js and tools\build_levels.py too.
+
+EARLIER UPDATE (Nov 29): upload index.html, css\style.css, js\app.js, data\levels-annual.js (new), README.md,
+  HOW-TO-UPLOAD.txt and the tools folder (build_levels.py is new). Keep data/usdm.js: the Drought Monitor history is switched off, not
   deleted (see README).
 
 SHARING DECISIONS (candidates, well matches, pump intake depths, triggers)
@@ -31,7 +54,7 @@ ADDING SYSTEMS TO THE THORNBURG MONITORING NETWORK
   3. Upload both files to GitHub.
 
 SIZES
-  data/water-systems.js is about 6 MB. The build script warns over 15 MB (this project's limit).
+  data/water-systems.js is about 6 MB, data/levels-annual.js under 1 MB. The build script warns over 15 MB (this project's limit).
   GitHub's own limits: 25 MB per file uploaded in the browser, 100 MB per file in any case.
 
 WHAT THE PUBLISHED PAGE REACHES

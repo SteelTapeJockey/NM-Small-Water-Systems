@@ -14,9 +14,18 @@ const DM_NAMES = ['abnormally dry', 'moderate drought', 'severe drought', 'extre
 const MIN_BASE = 5;               // readings needed for a normal range
 const STALE_MONTHS = 24;          // older latest readings get no current status
 const PUMP_FT = 25;               // a reading this far below the usual winter level is taken as pumped
-const TRIG_DEFAULT = {pWatch: 75, pWarn: 90, ftWatch: 50, ftWarn: 25, ftEmerg: 10, baseFrom: null, baseTo: null, dropPumped: true, years: 20};
-const LEVELS = ['normal', 'watch', 'warning', 'emergency'];
-const LEVEL_VAR = {normal: '--accent', watch: '--watch', warning: '--warn', emergency: '--emerg', none: '--muted'};
+// Triggers: the water-level trend, and how close the water is to the bottom of the well (or to the pump intake, when its depth is
+// entered). Starting values from the project lead (Nov 2026), to be set with each system's operator; blank = level not used.
+// The proposal itself sets no numbers: it calls for system-specific thresholds developed with the systems.
+// Starting values (Nov 30, 2026: warning added at 2 ft/yr and 10%, watch for the bottom moved to 20%). Change them for every system
+// on any system's Water levels tab ("Use these for every system"); they are kept in the browser and saved with Your choices.
+const TRIG_DEFAULT = {trWatch: 1, trWarn: 2, trEmerg: 5, trendYears: 10, btWatch: 20, btWarn: 10, btEmerg: 5, baseFrom: null, baseTo: null, dropPumped: true, years: 20};
+const TREND_P = 0.1;               // a trend counts only when the Mann-Kendall test puts it at p <= this (not just noise)
+// 'notsig': the water is falling faster than a trigger rate, but the Mann-Kendall test can't tell the trend from scatter in the
+// readings. It is not called normal (a real decline may be hiding in noisy readings), and not called watch either (it may be noise).
+const LEVELS = ['normal', 'notsig', 'watch', 'warning', 'emergency'];
+const LEVEL_VAR = {normal: '--accent', notsig: '--notsig', watch: '--watch', warning: '--warn', emergency: '--emerg', none: '--muted'};
+const LEVEL_WORD = {normal: 'normal', notsig: 'not significant', watch: 'watch', warning: 'warning', emergency: 'emergency', old: 'old', nostatus: 'no status'};
 // map colours, the same in both themes (the basemaps are light): blues for monitoring, purple for none, so nothing clashes with
 // the yellow-to-red of the status levels and the Drought Monitor
 const MAPC = {own: '#1d4e89', near: '#78b2e0', gap: '#a23f9c', edge: 'rgba(20,28,20,.55)', ink: '#20291f', other: '#8a9285', old: '#b3b9ae'};
@@ -47,7 +56,7 @@ function bbox(r){ let a = Infinity, b = Infinity, c = -Infinity, d = -Infinity; 
 // today as a decimal year, and a time axis with whole-year ticks (shared by every time chart, so they line up)
 function nowDec(){ const d = new Date(), y = d.getFullYear(); return y + (d - new Date(y, 0, 1)) / (new Date(y + 1, 0, 1) - new Date(y, 0, 1)); }
 function timeAxis(min, max, narrow){
-  const span = (max - min) * (narrow ? 2.2 : 1), step = span <= 12 ? 1 : span <= 30 ? 2 : span <= 70 ? 5 : span <= 140 ? 10 : 20, muted = cssv('--muted');
+  const span = (max - min) * (narrow ? 2.2 : 1) * (compact() ? 2.2 : 1), step = span <= 12 ? 1 : span <= 30 ? 2 : span <= 70 ? 5 : span <= 140 ? 10 : 20, muted = cssv('--muted');
   return {type: 'linear', min, max, grid: {color: 'rgba(125,136,115,.2)'},
     ticks: {color: muted, maxRotation: 0, autoSkip: false, stepSize: step, callback: v => { const r = Math.round(v); return Math.abs(v - r) < 1e-6 && r % step === 0 ? String(r) : ''; }}};
 }
@@ -69,7 +78,7 @@ const S = {sys: D ? D.systems : [], byId: new Map(), wl: D ? D.wl : [], sel: nul
   sort: store.get('swsSort', {k: 'name', dir: 1}),
   f: loadFilters()};
 // the systems are chosen in the left panel: one area (where) and the filters (which); the right panel shows them
-function defaultFilters(){ return {q: '', kind: 'small', mdw: false, size: '', type: '', office: '', pump: '', cand: false, radius: 2, since: 2020, monOff: [], dmOff: [], lvlOff: [], area: null,
+function defaultFilters(){ return {q: '', kind: 'small', mdw: false, size: '', type: '', office: '', pump: '', cand: false, radius: 2, since: 2020, depthTol: 30, unk: false, geo: true, monOff: [], dmOff: [], lvlOff: [], area: null,
   basemap: 'topo', lay: {all: false, areas: false, wells: false, dm: false, counties: false, huc8: false}}; }
 function loadFilters(){
   const f = Object.assign(defaultFilters(), store.get('swsFilt', {}) || {}, {q: ''}), d = defaultFilters();
@@ -79,6 +88,8 @@ function loadFilters(){
   if(f.kind === 'mdw'){ f.kind = 'small'; f.mdw = true; }
   delete f.gap; delete f.county;
   if(!KINDS.includes(f.kind)) f.kind = d.kind;
+  if(!(+f.depthTol >= 0)) f.depthTol = d.depthTol;
+  f.unk = f.unk === true; f.geo = f.geo !== false;
   if(f.area && !(f.area.k && (f.area.v || Array.isArray(f.area.rings)))) f.area = null;
   return f;
 }
@@ -88,14 +99,14 @@ function saveFilters(){
   store.set('swsFilt', o);
 }
 // the view as a link: #<PWS ID>?k=small&mdw=1&r=2&s=2020&z=small&t=C&o=office&p=yes&m=gap&d=none&a=county:35055&cand=1&q=text
-function viewHash(){ const f = S.f, p = new URLSearchParams(); p.set('k', f.kind); p.set('r', f.radius); p.set('s', f.since); if(f.mdw) p.set('mdw', 1);
+function viewHash(){ const f = S.f, p = new URLSearchParams(); p.set('k', f.kind); p.set('r', f.radius); p.set('s', f.since); p.set('dt', f.depthTol); if(f.unk) p.set('u', 1); if(!f.geo) p.set('g0', 1); if(f.mdw) p.set('mdw', 1);
   if(f.size) p.set('z', f.size); if(f.type) p.set('t', f.type); if(f.office) p.set('o', f.office); if(f.pump) p.set('p', f.pump); if(f.cand) p.set('cand', 1);
   if(f.monOff.length) p.set('m', f.monOff.join(',')); if(f.dmOff.length) p.set('d', f.dmOff.join(',')); if(f.lvlOff.length) p.set('l', f.lvlOff.join(','));
   if(f.area && f.area.v) p.set('a', f.area.k + ':' + f.area.v); if(f.q) p.set('q', f.q);
   return '#' + (S.sel ? encodeURIComponent(S.sel) : '') + '?' + p.toString(); }
 function readHash(){ const h = location.hash.slice(1); if(!h) return null; const [id, q] = h.split('?'); const out = {id: decodeURIComponent(id || '')};
   if(q){ const p = new URLSearchParams(q), f = S.f, d = defaultFilters();
-    f.kind = KINDS.includes(p.get('k')) ? p.get('k') : d.kind; f.mdw = p.get('mdw') === '1' || p.get('k') === 'mdw'; f.radius = Math.min(5, +p.get('r') || 2); f.since = +p.get('s') || 2020;
+    f.kind = KINDS.includes(p.get('k')) ? p.get('k') : d.kind; f.mdw = p.get('mdw') === '1' || p.get('k') === 'mdw'; f.radius = Math.min(5, +p.get('r') || 2); f.since = +p.get('s') || 2020; f.depthTol = p.has('dt') && +p.get('dt') >= 0 ? Math.min(100, +p.get('dt')) : d.depthTol; f.unk = p.get('u') === '1'; f.geo = p.get('g0') !== '1';
     f.size = p.get('z') || ''; f.type = p.get('t') || ''; f.office = p.get('o') || ''; f.pump = p.get('p') || ''; f.cand = p.get('cand') === '1'; f.q = p.get('q') || '';
     f.monOff = p.get('m') ? p.get('m').split(',') : (p.get('g') === '1' ? ['own', 'near'] : []); f.dmOff = p.get('d') ? p.get('d').split(',') : []; f.lvlOff = p.get('l') ? p.get('l').split(',') : [];
     const a = (p.get('a') || '').split(':');
@@ -109,7 +120,10 @@ const TYPE_NAMES = {C: 'community', NTNC: 'non-transient non-community', NC: 'tr
 const cands = () => S.cands || (S.cands = new Set(store.get('swsCand', [])));
 function setCand(id, on){ const c = cands(); on ? c.add(id) : c.delete(id); store.set('swsCand', [...c]); }
 S.sys.forEach(s => { S.byId.set(s.id, s); s.mdw = MDW_RE.test(s.name); });
-const WL = i => { const r = S.wl[i]; return {i, source: r[0], id: r[1], name: r[2], lat: r[3], lon: r[4], depth: r[5], n: r[6], first: r[7], last: r[8], slope: r[9], cat: r[10], p: r[11]}; };
+const WL = i => { const r = S.wl[i], f = D && D.wl_depth_from && D.wl_depth_from[i]; return {i, source: r[0], id: r[1], name: r[2], lat: r[3], lon: r[4], depth: r[5], n: r[6], first: r[7], last: r[8], slope: r[9], cat: r[10], p: r[11],
+  depthFrom: f ? ((D.wl_depth_codes || {})[f] || f) : null, units: wlUnitCodes(i)}; };
+// a well's depth in words, with where it came from when not the water-level record itself (see tools/fill_wl_depths.py)
+const depthTxt = w => w.depth ? fmt(w.depth) + ' ft deep' + (w.depthFrom ? ' (from the ' + w.depthFrom + ')' : '') : 'depth unknown';
 const lastYr = i => +(S.wl[i][8] || '0').slice(0, 4);
 const srcKey = (sys, w) => sys.id + '|' + (w.fid || w.name);
 const choices = () => S.choices || (S.choices = store.get('swsMatch', {}));
@@ -122,6 +136,56 @@ function oseOf(sys, w){
   return w.ose || null;
 }
 
+// Nearby wells in the same aquifer. Depth stands in for the aquifer: a nearby well counts when its total depth is within depthTol %
+// of one of the system's supply-well depths. Where the geologic unit is recorded for both a supply well and the nearby well
+// (tools/fill_geology.py: NMBGMR and USGS records), it must also be the same unit, group ("... of X Group") or family
+// (data/unit-families.js): a well of similar depth in a different unit doesn't count. A unit never makes up for a different depth.
+// A nearby well whose depth can't be found in any source (tools/fill_wl_depths.py looks in five) can't be compared, so it doesn't
+// count unless "Count nearby wells of unknown depth" is on (and then not if its unit is known to differ); it is still listed for the
+// chart and drawn on the map, marked. When none of the system's supply wells has a known depth, or the depth rule is off (0), the
+// unit alone decides where both are known, and every other nearby well counts.
+// sys._near = [[wl index, metres, 'unit' (similar depth, same unit) | 'similar' | 'unknown' | 'any'], ...] by distance, the wells
+// that count; sys._nearUnk = wells of unknown depth that don't count; sys._nearOut / _nearOutUnit = wells of a different depth /
+// of a similar depth but a different unit, within the distance, left out.
+const UNIT_FAM = (() => { const m = new Map(); ((window.SWS_DATA || {}).unit_families || []).forEach(f => (f.units || []).forEach(u => m.set(String(u).toUpperCase(), f.name))); return m; })();
+const unitCodes = v => String(v || '').split('/').filter(Boolean);
+const unitName = c => ((D && D.unit_names) || {})[c] || c;
+// what a unit code is compared on: its family, else its group, else its four letters
+function unitKey(c){ const l = c.slice(3).toUpperCase(), g = ((D && D.unit_groups) || {})[l] || l; return UNIT_FAM.get(l) || UNIT_FAM.get(g) || g; }
+const wlUnitCodes = i => unitCodes(D && D.wl_unit && D.wl_unit[i]);
+const unitTxt = codes => codes.map(unitName).join(' / ');
+function sysUnitKeys(sys){ const k = new Set(); sys.wells.forEach(w => unitCodes(w.unit).forEach(c => k.add(unitKey(c)))); return k; }
+function sysDepths(sys){ return sys.wells.filter(w => w.water !== 'SW').map(w => (w._ose && w._ose.depth) || w.depth || (w._own.length ? S.wl[w._own[0]][5] : null)).filter(v => v > 0); }
+function nearByDepth(sys, radM){
+  const tol = S.f.depthTol / 100, D = sysDepths(sys), SU = S.f.geo !== false ? sysUnitKeys(sys) : new Set(), byDepth = tol > 0 && D.length > 0;
+  sys._depths = D; sys._units = SU; sys._nearOut = 0; sys._nearOutUnit = 0; sys._nearUnk = []; sys._nearUnkIn = 0; sys._near = [];
+  sys.near.forEach(o => {
+    const nu = SU.size ? wlUnitCodes(o[0]).map(unitKey) : [], unitKnown = nu.length > 0, sameUnit = unitKnown && nu.some(k => SU.has(k));
+    const out = () => { if(o[1] <= radM) sys._nearOutUnit++; };
+    if(!byDepth){ if(unitKnown && !sameUnit) out(); else sys._near.push([o[0], o[1], sameUnit ? 'unit' : 'any']); return; }
+    const d = S.wl[o[0]][5];
+    if(!(d > 0)){
+      if(unitKnown && !sameUnit) out();
+      else if(S.f.unk) sys._near.push([o[0], o[1], 'unknown']);
+      else { sys._nearUnk.push([o[0], o[1], 'unknown-out']); if(o[1] <= radM) sys._nearUnkIn++; }
+      return; }
+    if(!D.some(x => Math.abs(d - x) <= tol * x)){ if(o[1] <= radM) sys._nearOut++; return; }
+    if(unitKnown && !sameUnit){ out(); return; }
+    sys._near.push([o[0], o[1], sameUnit ? 'unit' : 'similar']); });
+}
+const nearRank = o => o[2] === 'unit' ? 0 : o[2] === 'similar' ? 1 : 2;   // the best stand-in first: same unit, then similar depth
+const DEPTH_WORD = {unit: 'same geologic unit, similar depth', similar: 'similar depth', unknown: 'depth unknown', 'unknown-out': 'depth unknown, not counted', any: ''};
+function depthNote(sys){
+  if(!sys.near.length) return '';
+  const tol = S.f.depthTol, Dp = sys._depths || [], r = S.f.radius, out = [];
+  const codes = [...new Set(sys.wells.flatMap(w => unitCodes(w.unit)))], ou = sys._nearOutUnit || 0;
+  if(codes.length) out.push(`Supply wells' geologic unit: <b>${esc(unitTxt(codes))}</b>. A nearby well recorded in a different unit doesn't count, even at a similar depth${ou ? ` (${ou} within ${r} mi left out)` : ''}; one in the same unit${UNIT_FAM.size ? ', group or family' : ' or group'} still needs a similar depth.`);
+  else if(S.f.geo !== false) out.push('No geologic unit is recorded for these supply wells, so nearby wells are judged by depth.');
+  if(tol > 0 && !Dp.length) out.push('None of the supply wells has a recorded depth, so nearby wells of any depth are offered.');
+  else if(tol > 0){ const u = sys._nearUnkIn || 0;
+    out.push(`By depth: within ${tol}% of a supply well's depth (${[...new Set(Dp.map(v => Math.round(v)))].sort((x, y) => x - y).map(v => fmt(v)).join(', ')} ft)${S.f.unk ? ', or of unknown depth' : ''}.${sys._nearOut ? ` ${sys._nearOut} well${sys._nearOut === 1 ? '' : 's'} of a different depth within ${r} mi ${sys._nearOut === 1 ? 'is' : 'are'} left out.` : ''}${u ? ` ${u} well${u === 1 ? '' : 's'} within ${r} mi ${u === 1 ? 'has' : 'have'} no depth in any source and ${u === 1 ? 'is' : 'are'} not counted (still in the chart list, marked).` : ''}`); }
+  return out.length ? `<p class="hint depth-note noprint">${out.join(' ')} <button type="button" class="linkbtn" data-goto="filters">Change in Filters</button></p>` : '';
+}
 // per-system figures for the list
 function derive(){
   const radM = S.f.radius * 1609.344, since = S.f.since, cy = new Date().getFullYear();
@@ -129,15 +193,17 @@ function derive(){
   for(const sys of S.sys){
     let lat = 0, lon = 0; sys.wells.forEach(w => { lat += w.lat; lon += w.lon; }); sys.lat = lat / sys.wells.length; sys.lon = lon / sys.wells.length;
     sys.wells.forEach((w, wi) => { w._ose = oseOf(sys, w); w._own = sys.own.filter(o => o[3] === wi).map(o => o[0]); });
-    const ownRecent = sys.own.filter(o => lastYr(o[0]) >= since), nearRecent = sys.near.filter(o => o[1] <= radM && lastYr(o[0]) >= since);
+    nearByDepth(sys, radM);
+    const ownRecent = sys.own.filter(o => lastYr(o[0]) >= since), nearRecent = sys._near.filter(o => o[1] <= radM && lastYr(o[0]) >= since);
     sys._mon = ownRecent.length ? 'own' : (nearRecent.length ? 'near' : 'gap');
-    sys._nearest = nearRecent[0] || null;
+    sys._nearest = nearRecent.find(o => o[2] === 'unit') || nearRecent.find(o => o[2] === 'similar') || nearRecent[0] || null;   // the same unit, then a similar depth, first
     const ref = ownRecent[0] || sys.own[0] || nearRecent[0] || null;
     sys._ref = ref ? ref[0] : null;
     sys._trend = ref && S.wl[ref[0]][9] != null ? S.wl[ref[0]][9] : null;
     pumpingOf(sys, cy);
     sys._dm = droughtAt(sys.lat, sys.lon);
   }
+  S.pumpRef = new Map();   // statewide pumping figures, worked out when first asked for (they change only when a match is accepted)
 }
 
 // ---- metered pumping ---------------------------------------------------------------------------------------------------------
@@ -146,7 +212,7 @@ function derive(){
 // totals use it. Checks on the totals: years whose figure was corrected, meter anomalies, a last metered year long ago, gallons per
 // person per day outside PUMP_CHECK, unusual years (more than oddFactor times, or less than 1/oddFactor of, the system's usual total in
 // the years around), and a change computed only where it means something (see pumpChange).
-const PUMP_CHECK = {lowGpcd: 20, highGpcd: 500, staleYears: 3, recentYears: 6, oddFactor: 5};
+const PUMP_CHECK = {lowGpcd: 20, highGpcd: 1000, staleYears: 3, recentYears: 6, oddFactor: 5};
 const ANOM = {   // the harvester's anomaly types (pod_explorer.py), with what each one means
   NEG_YEAR: ['Negative annual total', 'OSE\'s Year/Amount table shows a negative total for this meter and year, almost always a negative correction booked in a different OSE year than the reading it reverses.'],
   NEG_CORRECTION: ['Negative correction entry', 'A negative amount posted with flag C or a correction comment: OSE fixes an over-reported reading by adding a negative entry rather than editing the bad one.'],
@@ -203,7 +269,7 @@ function pumpingOf(sys, cy){
 // two against two; ending at the latest year or the one before. Only the meters that reported in every year of the window count (so a
 // meter added or dropped doesn't read as a change in pumping), and no unusual year may fall inside it.
 function pumpChange(sys, per, yrs, last, odd){
-  sys._pumpChg = null; sys._pumpChgWhy = '';
+  sys._pumpChg = null; sys._pumpChgWhy = ''; sys._pumpChgLoose = false;
   if(last == null){ return; }
   for(const end of [last, last - 1]) for(const h of [3, 2]){
     const win = Array.from({length: 2 * h}, (_, i) => end - 2 * h + 1 + i);
@@ -215,7 +281,32 @@ function pumpChange(sys, per, yrs, last, odd){
     sys._pumpChgWhy = `mean of ${B[0]}–${B[h - 1]} against ${A[0]}–${A[h - 1]}` + (pods.length < per.size ? `, on the ${pods.length} of ${per.size} meters that reported in every one of those years` : '');
     return;
   }
-  sys._pumpChgWhy = `no change: no run of four or more years, ending in ${last - 1} or ${last}, with the same meters reporting and no unusual year`;
+  // failing that, the loosest comparison that still means something: the latest three years against the three before, each meter
+  // averaged over the years it has (unusual years and the partial year left out), on the meters with a figure in both
+  const A = [last - 5, last - 4, last - 3], B = [last - 2, last - 1, last], P = pumpPeriods(sys, A, B);
+  if(P.a > 0){ sys._pumpChg = (P.b / P.a - 1) * 100; sys._pumpChgLoose = true;
+    sys._pumpChgWhy = `mean of ${B[0]}–${B[2]} against ${A[0]}–${A[2]}, from the years that have figures (${P.why}); less certain than a full record`; return; }
+  sys._pumpChgWhy = `no change: no metered figure in both ${A[0]}–${A[2]} and ${B[0]}–${B[2]}` + (P.kind === 'onlyB' ? ` (figures only in ${B[0]}–${B[2]})` : P.kind === 'onlyA' ? ` (figures only in ${A[0]}–${A[2]})` : '');
+}
+// Two periods compared as loosely as still makes sense, so that no metered system is left out for a missing year: each meter is
+// averaged over the years it has in each period (the partial year and the system's unusual years left out), and the meters with a
+// figure in both periods are summed. full = every meter reported in every year of both. kind: 'both' | 'onlyA' | 'onlyB' | 'none'.
+function pumpPeriods(sys, A, B){
+  const skip = y => y === S.partialYr || (sys._pumpOdd && sys._pumpOdd.has(y));
+  const M = sys.wells.map(w => w._ose).filter(o => o && o.pump).map(o => { const m = new Map(); pumpRows(o).forEach(r => { const v = r.cln != null ? r.cln : r.rep; if(v != null && !skip(r.y)) m.set(r.y, v); }); return {pod: o.pod, m}; });
+  const yrsIn = (m, Y) => Y.filter(y => m.m.has(y)), mean = (m, Y) => { const ys = yrsIn(m, Y); return ys.reduce((t, y) => t + m.m.get(y), 0) / ys.length; };
+  const both = M.filter(m => yrsIn(m, A).length && yrsIn(m, B).length);
+  const out = {meters: both.length, of: M.length, skipped: [...A, ...B].filter(skip)};
+  if(!both.length){ out.kind = M.some(m => yrsIn(m, A).length) ? 'onlyA' : M.some(m => yrsIn(m, B).length) ? 'onlyB' : 'none'; out.why = ''; return out; }
+  out.kind = 'both'; out.a = both.reduce((t, m) => t + mean(m, A), 0); out.b = both.reduce((t, m) => t + mean(m, B), 0);
+  out.yA = new Set(both.flatMap(m => yrsIn(m, A))).size; out.yB = new Set(both.flatMap(m => yrsIn(m, B))).size;
+  out.full = both.length === M.length && both.every(m => yrsIn(m, A).length === A.length && yrsIn(m, B).length === B.length);
+  const bits = [];
+  if(out.yA < A.length || out.yB < B.length || both.some(m => yrsIn(m, A).length < A.length || yrsIn(m, B).length < B.length)) bits.push(`years with figures: ${out.yA} of ${A.length} and ${out.yB} of ${B.length}`);
+  if(both.length < M.length) bits.push(`${both.length} of ${M.length} meters`);
+  if(out.skipped.length) bits.push(`left out: ${out.skipped.join(', ')}${out.skipped.includes(S.partialYr) ? ' (partial or unusual)' : ' (unusual)'}`);
+  out.why = bits.join('; ') || 'every year on every meter';
+  return out;
 }
 
 // ---- Drought Monitor (current week) ----------------------------------------------------------------------------------------
@@ -225,8 +316,8 @@ async function loadDrought(){
       outFields: 'DM,MapDate,ValidStart', returnGeometry: 'true', outSR: '4326', maxAllowableOffset: '0.01', geometryPrecision: '3', f: 'json'});
     const j = await (await fetchT(USDM_URL + '?' + p, null, 30000)).json(); if(j.error) throw new Error(j.error.message || 'error');
     S.drought = (j.features || []).map(f => { const rings = (f.geometry && f.geometry.rings) || []; return {dm: f.attributes.DM, date: f.attributes.MapDate || f.attributes.ValidStart, rings, bb: rings.map(bbox)}; });
-    const dt = droughtDate(); $('pill-dm').innerHTML = 'Drought Monitor: <b>' + esc(dt || 'loaded') + '</b>';
-  }catch(e){ console.warn('drought monitor', e); S.droughtErr = String(e.message || e); $('pill-dm').textContent = 'Drought Monitor: not reachable'; }
+    const dt = droughtDate(); $('pill-dm').innerHTML = 'Drought Monitor: <b>' + esc(dt || 'loaded') + '</b>'; menuNote();
+  }catch(e){ console.warn('drought monitor', e); S.droughtErr = String(e.message || e); $('pill-dm').textContent = 'Drought Monitor: not reachable'; menuNote(); }
   S.sys.forEach(sys => { sys._dm = droughtAt(sys.lat, sys.lon); });
   renderList(); renderMapSystems(); if(S.f.lay.dm) renderLayers(); if(S.sel) renderDetail();
 }
@@ -253,7 +344,7 @@ const COLS = [
   {k: 'pump', t: 'Pumped AF', title: 'Metered pumping in the last complete OSE year, acre-feet, matched wells only'},
   {k: 'chg', t: 'Pump chg', title: 'Pumping, mean of the last 3 complete years against the 3 before'},
   {k: 'mon', t: 'Monitoring', title: 'Supply well: one of the system\'s supply wells has water-level readings. Otherwise the distance to the nearest other well measured in or after the chosen year. None: no such well within the chosen distance.'},
-  {k: 'lvl', t: 'Level now', title: 'Water-level status at the system\'s chart well with its own triggers (normal, watch, warning, emergency); "old" when the latest reading is more than two years old. Worked out live, a few systems at a time, for the systems listed.'},
+  {k: 'lvl', t: 'Level now', title: 'Water-level status at the system\'s chart well with its own triggers (normal, not significant, watch, warning, emergency); "not significant" when the water is falling faster than a trigger rate but the trend cannot be told from scatter in the readings; "old" when the latest reading is more than two years old. Worked out live, a few systems at a time, for the systems listed.'},
   {k: 'trend', t: 'Level ft/yr', title: 'Long-term water-level trend at the chart well (a monitored supply well, else the nearest nearby well), whole record, Mann-Kendall / Sen slope; positive = water getting deeper'},
   {k: 'dm', t: 'Drought', title: 'U.S. Drought Monitor category at the system this week'}
 ];
@@ -294,15 +385,15 @@ function renderFacets(){
     + row('data-mon', 'gap', '<span class="tag gap">none</span><span class="lbl">nothing measured</span>', mc.gap);
   $('f-dm').innerHTML = !S.drought ? `<p class="hint">${S.droughtErr ? 'The Drought Monitor could not be reached.' : 'Loading this week\'s map…'}</p>`
     : row('data-dm', 'none', '<span class="dm none">none</span><span class="lbl">not dry</span>', dc.none) + [0, 1, 2, 3, 4].map(k => row('data-dm', String(k), dmChip(k) + `<span class="lbl">${DM_NAMES[k]}</span>`, dc[k])).join('');
-  const lc = {emergency: 0, warning: 0, watch: 0, normal: 0, old: 0, nostatus: 0}; let pend = 0;
+  const lc = {emergency: 0, warning: 0, watch: 0, notsig: 0, normal: 0, old: 0, nostatus: 0}; let pend = 0;
   S.sys.forEach(s => { if(!passes(s, 'lvl')) return; const k = lvlKey(s); if(k == null) pend++; else lc[k]++; });
   $('f-lvl').innerHTML = LVL_KEYS.map(([k, label]) => row('data-lvl', k, label, lc[k])).join('') + (pend ? `<p class="hint">Checking ${pend.toLocaleString()} more…</p>` : '');
   const nF = [f.mdw, f.size, f.type, f.office, f.pump, f.cand, f.monOff.length, f.dmOff.length, f.lvlOff.length].filter(Boolean).length;
-  $('filt-badge').textContent = nF ? '(' + nF + ')' : '';
+  $('filt-badge').textContent = nF ? '(' + nF + ')' : ''; $('mnav-filt').textContent = nF ? '(' + nF + ')' : '';
   $('kind-note').textContent = f.kind === 'tm' ? (TM.size ? `The project's own monitoring network: ${TM.size} system${TM.size === 1 ? '' : 's'}, listed in data/thornburg-network.js.` : 'The project\'s own monitoring network. No systems have been added yet; list their PWS IDs in data/thornburg-network.js.') : KIND_NOTE[f.kind];
 }
-const LVL_ORDER = {emergency: 4, warning: 3, watch: 2, normal: 1, old: 0, nostatus: -1};
-const LVL_KEYS = [['emergency', '<span class="lv emergency">emergency</span>'], ['warning', '<span class="lv warning">warning</span>'], ['watch', '<span class="lv watch">watch</span>'],
+const LVL_ORDER = {emergency: 5, warning: 4, watch: 3, notsig: 2, normal: 1, old: 0, nostatus: -1};
+const LVL_KEYS = [['emergency', '<span class="lv emergency">emergency</span>'], ['warning', '<span class="lv warning">warning</span>'], ['watch', '<span class="lv watch">watch</span>'], ['notsig', '<span class="lv notsig">not significant</span><span class="lbl">falling, trend unclear</span>'],
   ['normal', '<span class="lv normal">normal</span>'], ['old', '<span class="lv old">old</span><span class="lbl">no reading in two years</span>'], ['nostatus', '<span class="lv nostatus">–</span><span class="lbl">no well, or too few readings</span>']];
 const isCurrent = i => { const d = new Date(); d.setMonth(d.getMonth() - STALE_MONTHS); return (S.wl[i][8] || '') >= d.toISOString().slice(0, 10); };
 function lvlResult(st, i){ return st.stale ? {level: 'old', last: st.last && st.last.last, i} : {level: st.level === 'none' ? 'nostatus' : st.level, last: st.last && st.last.last, i, rank: st.rank}; }
@@ -312,7 +403,7 @@ function lvlCell(s){
   if(r.level === 'error') return `<span class="lv nostatus" title="Could not load the readings: ${esc(r.err)}">?</span>`;
   if(r.level === 'nostatus') return `<span class="lv nostatus" title="${r.i == null ? 'No well with water-level readings' : 'Too few readings for a status'}">–</span>`;
   const w = r.i != null ? WL(r.i) : null, why = w ? `${w.name}, latest reading ${r.last || w.last}` : '';
-  return `<span class="lv ${r.level}" title="${esc(why)}">${r.level}</span>`;
+  return `<span class="lv ${r.level}" title="${esc(why)}">${LEVEL_WORD[r.level] || r.level}</span>`;
 }
 // what the system page would show with its default chart well and this system's triggers
 async function levelNow(sys){
@@ -329,11 +420,11 @@ function queueLevels(){
     if(gen === S.lvlGen) S.lvl.set(s.id, r); scheduleLvl(); } };   // settings changed meanwhile: the result is dropped and redone
   Promise.all([worker(), worker(), worker(), worker()]).then(() => { S.lvlRun = false; scheduleLvl(); if(next()) queueLevels(); });
 }
-function scheduleLvl(){ if(S.lvlT) return; S.lvlT = setTimeout(() => { S.lvlT = null; if(S.sort.k === 'lvl' || S.f.lvlOff.length) renderList(); else { updateLvlCells(); renderFacets(); } }, 500); }
+function scheduleLvl(){ if(S.lvlT) return; S.lvlT = setTimeout(() => { S.lvlT = null; if(S.sort.k === 'lvl' || S.f.lvlOff.length) renderList(); else { updateLvlCells(); renderFacets(); scheduleSummary(); } }, 500); }
 function updateLvlCells(){ document.querySelectorAll('#list tbody tr[data-id]').forEach(tr => { const s = S.byId.get(tr.dataset.id), td = tr.querySelector('td.lvlc'); if(s && td) td.innerHTML = lvlCell(s); }); }
 function monCell(s){
   if(s._mon === 'own') return '<span class="tag own" title="One of the system\'s supply wells has water-level readings">supply well</span>';
-  if(s._nearest){ const w = WL(s._nearest[0]); return `<span title="No supply well measured. Nearest other well measured in or after ${S.f.since}: ${esc(w.name)} (${esc(w.source)}), last reading ${esc(w.last)}"><span class="tag near">${dist(s._nearest[1])}</span> <small class="yr">${w.last.slice(0, 4)}</small></span>`; }
+  if(s._nearest){ const w = WL(s._nearest[0]); return `<span title="No supply well measured. Nearest other well measured in or after ${S.f.since}${s._nearest[2] === 'unit' ? ' in the same geologic unit' : s._nearest[2] === 'similar' ? ' of a similar depth' : s._nearest[2] === 'unknown' ? ' (its depth is unknown)' : ''}: ${esc(w.name)} (${esc(w.source)})${w.depth ? ', ' + fmt(w.depth) + ' ft deep' : ''}, last reading ${esc(w.last)}"><span class="tag near">${dist(s._nearest[1])}</span> <small class="yr">${w.last.slice(0, 4)}</small></span>`; }
   return `<span class="tag gap" title="No well within ${S.f.radius} mi measured in or after ${S.f.since}">none</span>`;
 }
 function renderList(){
@@ -356,10 +447,10 @@ function renderList(){
   $('cand-n').textContent = cands().size ? '(' + cands().size + ')' : '';
   $('count').innerHTML = `<span><b>${rows.length.toLocaleString()}</b> system${rows.length === 1 ? "" : "s"} · <b>${rows.reduce((t, s) => t + s.pop, 0).toLocaleString()}</b> people</span>
     <span title="Monitoring: wells within ${S.f.radius} mi measured in or after ${S.f.since}"><span class="tag own">supply well</span> ${own} · <span class="tag near">nearby only</span> ${rows.length - own - gap} · <span class="tag gap">none</span> ${gap}</span>`;
-  $('list-badge').textContent = '(' + rows.length.toLocaleString() + ')';
+  $('list-badge').textContent = '(' + rows.length.toLocaleString() + ')'; $('mnav-n').textContent = '(' + rows.length.toLocaleString() + ')';
   const a = S.f.area;
-  $('side-sum').innerHTML = `<span><b>${rows.length.toLocaleString()}</b> system${rows.length === 1 ? '' : 's'} · <b>${rows.reduce((t, s) => t + s.pop, 0).toLocaleString()}</b> people${a ? ' · ' + esc(areaName(a)) : ''}</span><span class="spacer"></span><button type="button" class="linkbtn" id="sum-open">Show the list ›</button>`;
-  renderFacets(); queueLevels();
+  $('side-sum').innerHTML = `<span><b>${rows.length.toLocaleString()}</b> system${rows.length === 1 ? '' : 's'} · <b>${rows.reduce((t, s) => t + s.pop, 0).toLocaleString()}</b> people${a ? ' · ' + esc(areaName(a)) : ''}</span><span class="spacer"></span><button type="button" class="linkbtn" id="sum-reset" title="All of New Mexico, small community systems, no filters (the map and your candidates, matches and triggers are kept)">Reset area &amp; filters</button><button type="button" class="linkbtn" id="sum-open">Show the list ›</button>`;
+  renderFacets(); queueLevels(); scheduleSummary();
 }
 
 // ---- map ----------------------------------------------------------------------------------------------------------------------------
@@ -440,6 +531,7 @@ function zoomArea(){ try{ if(S.areaBounds && S.areaBounds.isValid()) S.map.fitBo
 // drawing
 function startDraw(){
   if(S.drawing){ finishDraw(); return; }
+  mview('map'); document.body.classList.add('drawing');
   S.drawing = {pts: [], g: L.layerGroup().addTo(S.map)};
   S.map.doubleClickZoom.disable(); S.map.getContainer().classList.add('drawing');
   $('draw-bar').classList.remove('hidden'); $('btn-draw').classList.add('on'); $('btn-draw').textContent = 'Finish the area'; sketch();
@@ -448,10 +540,10 @@ function sketch(){
   const d = S.drawing; if(!d) return; d.g.clearLayers();
   if(d.pts.length > 1) L.polyline(d.pts.concat(d.pts.length > 2 ? [d.pts[0]] : []), {color: MAPC.ink, weight: 2, dashArray: '5 4', interactive: false}).addTo(d.g);
   d.pts.forEach((p, i) => L.circleMarker(p, {radius: i ? 4 : 6, color: i ? MAPC.ink : '#fff', weight: 1.6, fillColor: i ? '#fff' : MAPC.ink, fillOpacity: 1, interactive: false}).addTo(d.g));
-  const n = d.pts.length; $('draw-n').textContent = !n ? 'Click the first point' : n + ' point' + (n === 1 ? '' : 's') + (n >= 3 ? ' · double-click or click the first point to finish' : '');
+  const n = d.pts.length, tap = compact() ? 'Tap' : 'Click'; $('draw-n').textContent = !n ? tap + ' the first point' : n + ' point' + (n === 1 ? '' : 's') + (n >= 3 ? (compact() ? ' · tap Finish' : ' · double-click or click the first point to finish') : '');
 }
 function endDraw(){
-  const d = S.drawing; if(!d) return; S.map.removeLayer(d.g); S.drawing = null;
+  const d = S.drawing; if(!d) return; S.map.removeLayer(d.g); S.drawing = null; document.body.classList.remove('drawing');
   setTimeout(() => S.map.doubleClickZoom.enable(), 300); S.map.getContainer().classList.remove('drawing');
   $('draw-bar').classList.add('hidden'); $('btn-draw').classList.remove('on'); $('btn-draw').textContent = '⬠ Draw an area';
 }
@@ -522,6 +614,7 @@ function legendKey(){
     ${row(svgSym('dia', MAPC.own, '#fff', 1.4), 'Supply well with water levels')}
     ${row(svgSym('dia', '#fff', MAPC.ink, 1.6), 'Supply well or spring, no water levels')}
     ${row(svgSym('tri', MAPC.near, MAPC.edge, 1), 'Nearby well with water levels')}
+    ${S.f.unk ? '' : row(svgSym('tri', '#fff', MAPC.edge, 1.2), 'Nearby well, depth unknown (not counted)')}
     ${row(svgSym('ring', 'none', MAPC.ink, 2), 'Well in the chart')}
     ${row(svgSym('area', 'rgba(15,110,99,.1)', 'var(--accent)', 1.5), 'Service area (OSE)')}
     ${row(svgSym('dash', 'none', 'var(--muted)', 1.2), `${r} mi from the supply wells`)}
@@ -629,7 +722,45 @@ function setupLayout(){
   document.querySelectorAll('#side .dtab').forEach(b => b.addEventListener('click', () => sideTab(b.dataset.pane)));
   document.querySelectorAll('#panel-tabs .dtab').forEach(b => b.addEventListener('click', () => setTab(b.dataset.pane)));
   sideTab(store.get('swsSideTab', 'area'));
+  document.querySelectorAll('#mnav button').forEach(b => b.addEventListener('click', () => mview(b.dataset.view)));
+  chartSize(); mview(store.get('swsMView', 'map'), true);
+  if(COMPACT_MQ){ const onMq = () => { chartSize(); if(S.sel) renderDetail(); if(compact()){ mview(S.mview || 'map'); requestAnimationFrame(() => S.map && S.map.invalidateSize({pan: false})); } else { document.body.classList.remove('more-open'); requestAnimationFrame(resizeCharts); } };
+    COMPACT_MQ.addEventListener ? COMPACT_MQ.addEventListener('change', onMq) : COMPACT_MQ.addListener(onMq); }
+  // the ⋯ menu (phones): copy link, reset all
+  const more = $('more-toggle'), closeMore = () => { document.body.classList.remove('more-open'); more.setAttribute('aria-expanded', 'false'); };
+  more.addEventListener('click', e => { e.stopPropagation(); const on = document.body.classList.toggle('more-open'); more.setAttribute('aria-expanded', String(on)); });
+  document.addEventListener('click', e => { if(document.body.classList.contains('more-open') && (!e.target.closest('#top-acts') || e.target.closest('button'))) closeMore(); });
+  document.addEventListener('keydown', e => { if(e.key === 'Escape') closeMore(); });
+  $('pk-open').addEventListener('click', () => mview('panel'));
+  $('pk-close').addEventListener('click', () => clearSel());
   let rt = null; window.addEventListener('resize', () => { clearTimeout(rt); rt = setTimeout(() => { clampW(); resizeCharts(); }, 120); });
+}
+// phones and narrow tablets (the CSS breakpoint): one view at a time, chosen in the bar at the bottom
+const COMPACT_MQ = window.matchMedia ? matchMedia('screen and (max-width: 900px)') : null;
+const compact = () => !!(COMPACT_MQ && COMPACT_MQ.matches);
+function chartSize(){ const c = compact(); Chart.defaults.font.size = c ? 11 : 12; Chart.defaults.plugins.legend.labels.padding = c ? 6 : 10; }
+function mview(v, force){
+  if(!force && !compact()) return;
+  if(!['side', 'map', 'panel'].includes(v)) v = 'map';
+  S.mview = v; store.set('swsMView', v);
+  ['side', 'map', 'panel'].forEach(k => document.body.classList.toggle('mv-' + k, k === v));
+  document.querySelectorAll('#mnav button').forEach(b => { if(b.dataset.view === v) b.setAttribute('aria-current', 'page'); else b.removeAttribute('aria-current'); });
+  document.body.classList.remove('more-open'); $('more-toggle').setAttribute('aria-expanded', 'false');
+  if(v === 'map' && S.map) requestAnimationFrame(() => S.map.invalidateSize({pan: false}));
+  if(v === 'panel') requestAnimationFrame(() => { resizeCharts(); tabIntoView(); });
+}
+// the data dates under the ⋯ menu (phones): the data file and this week's Drought Monitor
+function menuNote(){ const m = $('menu-data'); if(m) m.innerHTML = $('pill-data').innerHTML + '<br>' + $('pill-dm').innerHTML; }
+function tabIntoView(){
+  const b = document.querySelector('#panel-tabs .dtab.active'), box = b && b.parentElement; if(!box || box.scrollWidth <= box.clientWidth) return;
+  const l = b.offsetLeft - box.offsetLeft, r = l + b.offsetWidth;
+  if(l < box.scrollLeft) box.scrollLeft = l - 8; else if(r > box.scrollLeft + box.clientWidth) box.scrollLeft = r - box.clientWidth + 8;
+}
+// the selected system at the foot of the map (phones): its name, and Details to open its tabs
+function renderPeek(){
+  const sys = S.sel && S.byId.get(S.sel); document.body.classList.toggle('has-sel', !!sys); if(!sys) return;
+  $('pk-name').textContent = sys.name;
+  $('pk-sub').textContent = `${fmt(sys.pop)} people · ${sys._mon === 'own' ? 'supply well measured' : sys._mon === 'near' ? 'nearby well ' + dist(sys._nearest[1]) : 'nothing measured within ' + S.f.radius + ' mi'}`;
 }
 function shut(which, on){
   document.body.classList.toggle(which + '-shut', on); $(which + '-show').classList.toggle('hidden', !on);
@@ -641,13 +772,15 @@ function sideTab(k){
   document.querySelectorAll('#side .dpane').forEach(p => { p.hidden = p.dataset.pane !== k; }); store.set('swsSideTab', k);
 }
 function setTab(k){
-  if(k !== 'list' && !SYS_TABS.includes(k)) k = 'list';
-  S.tab = k; if(k !== 'list') store.set('swsTab', k);
+  if(k !== 'list' && k !== 'summary' && !SYS_TABS.includes(k)) k = 'list';
+  S.tab = k; if(SYS_TABS.includes(k)) store.set('swsTab', k);
   document.querySelectorAll('#panel-tabs .dtab').forEach(b => { b.classList.toggle('active', b.dataset.pane === k); b.setAttribute('aria-selected', String(b.dataset.pane === k)); });
   document.querySelectorAll('#panel-body .dpane').forEach(p => { p.hidden = p.dataset.pane !== k; });
   if(document.body.classList.contains('panel-shut')) shut('panel', false);
   requestAnimationFrame(resizeCharts);
   if(k === 'list'){ const tr = document.querySelector('#list tr.cur'); if(tr) tr.scrollIntoView({block: 'nearest'}); }
+  if(k === 'summary') renderSummary();
+  requestAnimationFrame(tabIntoView);   // only scrolls when the tabs don't all fit (phones, mid-size screens)
 }
 function resizeCharts(){ Object.values(Chart.instances || {}).forEach(c => { try{ c.resize(); }catch(e){} }); }
 
@@ -687,14 +820,25 @@ function monthly(rs, dropPumped){
   rs.forEach(r => { if(dropPumped && (r.flagQ || r.flagP)) return; const k = r.y * 12 + r.m - 1; let c = by.get(k); if(!c){ c = {y: r.y, m: r.m, sum: 0, n: 0, last: r.d}; by.set(k, c); } c.sum += r.v; c.n++; if(r.d > c.last) c.last = r.d; });
   return [...by.values()].sort((a, b) => a.y - b.y || a.m - b.m).map(c => ({y: c.y, m: c.m, t: c.y + (c.m - 0.5) / 12, v: c.sum / c.n, n: c.n, last: c.last}));
 }
-function trend10(series){
+// the water-level trend over the last `years` of readings (ending at the latest): Theil-Sen slope in ft/yr (positive = water getting
+// deeper) with a Mann-Kendall test; needs 6 monthly values spanning 3 years or more (reaching further back when the window has fewer)
+function trendOf(series, years){
   if(!series.length) return null;
-  const t1 = series[series.length - 1].t, pts = series.filter(p => p.t >= t1 - 10);
-  if(pts.length < 5 || t1 - pts[0].t < 3) return null;
+  years = years || 10;
+  const t1 = series[series.length - 1].t; let pts = series.filter(p => p.t >= t1 - years), ext = false;
+  // too few readings in the window (wells measured once a year or less): reach back to the latest 6, up to twice the window
+  if(pts.length < 6 && series.length >= 6 && t1 - series[series.length - 6].t <= 2 * years){ pts = series.slice(-6); ext = true; }
+  if(pts.length < 6 || t1 - pts[0].t < 3) return null;
   const use = pts.length > 240 ? pts.filter((p, i) => i % Math.ceil(pts.length / 240) === 0) : pts;
-  const sl = theilSen(use.map(p => p.t), use.map(p => p.v));
-  return isFinite(sl) ? {slope: sl, from: pts[0].y, to: pts[pts.length - 1].y} : null;
+  const x = use.map(p => p.t), y = use.map(p => p.v), sl = theilSen(x, y);
+  if(!isFinite(sl)) return null;
+  let s = 0; const n = y.length; for(let i = 0; i < n; i++) for(let j = i + 1; j < n; j++) s += Math.sign(y[j] - y[i]);
+  const vs = n * (n - 1) * (2 * n + 5) / 18, z = s === 0 ? 0 : (s - Math.sign(s)) / Math.sqrt(vs), p = 2 * (1 - normCdf(Math.abs(z)));
+  const ic = median(y.map((v, k) => v - sl * x[k]));
+  return {slope: sl, p, n: pts.length, from: pts[0].y, to: pts[pts.length - 1].y, t0: pts[0].t, t1, ic, ext};
 }
+function normCdf(z){ const t = 1 / (1 + 0.2316419 * z), d = 0.3989423 * Math.exp(-z * z / 2); return 1 - d * t * (0.3193815 + t * (-0.3565638 + t * (1.781478 + t * (-1.821256 + t * 1.330274)))); }
+const trend10 = series => trendOf(series, 10);
 
 // ---- status (a pure function: series of monthly values, triggers, intake depth) ------------------------------------------------
 // baseline: the well's readings over the baseline years, by time of year (the month and its neighbours) when at least 9 of the 12
@@ -706,26 +850,39 @@ function baseline(series, from, to){
   const seasonal = win.slice(1).filter(v => v.length >= MIN_BASE).length >= 9, all = Float64Array.from(pts.map(p => p.v)).sort();
   return {seasonal, forMonth: m => seasonal && win[m].length >= MIN_BASE ? win[m] : all};
 }
-function status(series, trig, intakeFt, now){
+// a level from a value and its three limits (any may be blank): `over` = higher is worse
+function grade(v, watch, warn, emerg, over){
+  const hit = lim => lim != null && lim !== '' && isFinite(lim) && (over ? v > +lim : v <= +lim);
+  return hit(emerg) ? 'emergency' : hit(warn) ? 'warning' : hit(watch) ? 'watch' : 'normal';
+}
+function status(series, trig, bottomFt, now){
   trig = Object.assign({}, TRIG_DEFAULT, trig || {}); now = now || new Date();
   if(!series || !series.length) return {level: 'none'};
   const last = series[series.length - 1], B = baseline(series.slice(0, -1), trig.baseFrom, trig.baseTo), v = B.forMonth(last.m);
   const out = {last, seasonal: B.seasonal, nBase: v.length, parts: []};
-  if(v.length >= MIN_BASE){
-    const pW = pct(v, trig.pWatch / 100), pX = pct(v, trig.pWarn / 100), deepest = v[v.length - 1];
-    out.rank = v.filter(x => x < last.v).length / v.length * 100;
-    out.parts.push(last.v > deepest ? 'emergency' : last.v > pX ? 'warning' : last.v > pW ? 'watch' : 'normal');
-  }
-  if(intakeFt != null && isFinite(intakeFt) && intakeFt > 0){
-    const above = intakeFt - last.v; out.above = above; out.intake = intakeFt;
-    out.parts.push(above < trig.ftEmerg ? 'emergency' : above < trig.ftWarn ? 'warning' : above < trig.ftWatch ? 'watch' : 'normal');
+  if(v.length >= MIN_BASE) out.rank = v.filter(x => x < last.v).length / v.length * 100;   // context: against the well's history
+  // 1. the trend: falling faster than the limits (only a trend the Mann-Kendall test does not put down to noise)
+  const tr = trendOf(series, trig.trendYears); out.trend = tr;
+  if(tr){ out.trendRate = grade(tr.slope, trig.trWatch, trig.trWarn, trig.trEmerg, true); out.trendLevel = tr.p <= TREND_P ? out.trendRate : out.trendRate === 'normal' ? 'normal' : 'notsig'; out.parts.push(out.trendLevel); }
+  // 2. how close the water is to the bottom of the well (or the pump intake): the share of that depth still under water
+  if(bottomFt != null && isFinite(bottomFt) && bottomFt > 0){
+    out.bottom = bottomFt; out.above = bottomFt - last.v; out.leftPct = out.above / bottomFt * 100;
+    out.bottomLevel = grade(out.leftPct, trig.btWatch, trig.btWarn, trig.btEmerg, false); out.parts.push(out.bottomLevel);
   }
   out.level = out.parts.length ? LEVELS[Math.max(...out.parts.map(p => LEVELS.indexOf(p)))] : 'none';
   out.ageMonths = (now.getFullYear() * 12 + now.getMonth()) - (last.y * 12 + last.m - 1);
   if(out.ageMonths > STALE_MONTHS){ out.stale = true; out.levelThen = out.level; out.level = 'none'; }
   return out;
 }
-const trigOf = id => Object.assign({}, TRIG_DEFAULT, (store.get('swsTrig', {}))[id] || {});
+const TRIG_LIMITS = ['trendYears', 'trWatch', 'trWarn', 'trEmerg', 'btWatch', 'btWarn', 'btEmerg'];
+// the starting values for every system: the project's (saved with Your choices), else the ones in the code
+const trigBase = () => { const b = store.get('swsTrigBase', null); return Object.assign({}, TRIG_DEFAULT, b && typeof b === 'object' ? b : {}); };
+const trigOf = id => Object.assign({}, trigBase(), (store.get('swsTrig', {}))[id] || {});
+const trigOwn = id => { const t = (store.get('swsTrig', {}))[id] || {}; return TRIG_LIMITS.filter(k => k in t); };
+function setTrigBase(vals){
+  const b = {}; TRIG_LIMITS.forEach(k => { if(k in vals) b[k] = vals[k]; }); store.set('swsTrigBase', b);
+  S.lvl.clear(); S.lvlGen = (S.lvlGen || 0) + 1;
+}
 function setTrig(id, patch){ const all = store.get('swsTrig', {}); all[id] = Object.assign({}, all[id] || {}, patch); store.set('swsTrig', all); S.lvl.delete(id); }
 function intakeOf(sys, w){ const v = store.get('swsIntake', {})[srcKey(sys, w)]; return v == null ? null : +v; }
 function setIntake(sys, w, v){ const all = store.get('swsIntake', {}), k = srcKey(sys, w); if(v === '' || v == null || !isFinite(+v)) delete all[k]; else all[k] = +v; store.set('swsIntake', all); S.lvl.delete(sys.id); }
@@ -733,9 +890,11 @@ function setIntake(sys, w, v){ const all = store.get('swsIntake', {}), k = srcKe
 // ---- one system's page -------------------------------------------------------------------------------------------------------------
 function refList(sys){
   const radM = S.f.radius * 1609.344;
-  return sys.own.map(o => ({i: o[0], d: o[1], own: true, how: o[2]})).concat(sys.near.filter(o => o[1] <= Math.max(radM, 1609.344) && S.wl[o[0]][6] >= 3).slice(0, 12).map(o => ({i: o[0], d: o[1], own: false})));
+  // wells of unknown depth that don't count are still offered (marked), so nothing measured is hidden
+  const near = sys._near.concat(sys._nearUnk || []).sort((a, b) => a[1] - b[1]);
+  return sys.own.map(o => ({i: o[0], d: o[1], own: true, how: o[2]})).concat(near.filter(o => o[1] <= Math.max(radM, 1609.344) && S.wl[o[0]][6] >= 3).slice(0, 12).map(o => ({i: o[0], d: o[1], own: false, sim: o[2]})));
 }
-function refDefault(sys){ const L = refList(sys), since = S.f.since; return (L.find(r => r.own && lastYr(r.i) >= since) || L.find(r => r.own) || L.find(r => lastYr(r.i) >= since) || L[0] || {}).i; }
+function refDefault(sys){ const L = refList(sys).filter(r => r.sim !== 'unknown-out'), since = S.f.since; return (L.find(r => r.own && lastYr(r.i) >= since) || L.find(r => r.own) || L.find(r => r.sim === 'unit' && lastYr(r.i) >= since) || L.find(r => r.sim === 'similar' && lastYr(r.i) >= since) || L.find(r => lastYr(r.i) >= since) || L[0] || {}).i; }
 function howTag(o){
   if(!o) return '';
   if(o.how === '5 m') return `<span class="how loc" title="OSE record within 5 m of NMED's location">within 5 m</span>`;
@@ -756,10 +915,10 @@ function select(id, opts){
   try{ history.replaceState(null, '', viewHash()); }catch(e){}   // a link to this view
   document.querySelectorAll('#list tr.cur').forEach(tr => tr.classList.remove('cur'));
   const tr = document.querySelector(`#list tr[data-id="${CSS.escape(id)}"]`); if(tr){ tr.classList.add('cur'); tr.scrollIntoView({block: 'nearest'}); }
-  document.querySelectorAll('#panel-tabs .dtab.sys').forEach(b => b.classList.remove('dis'));
-  renderMapSystems(); renderDetail();
+  document.querySelectorAll('#panel-tabs .dtab.sys').forEach(b => { b.classList.remove('dis'); b.removeAttribute('aria-disabled'); });
+  renderMapSystems(); renderDetail(); renderPeek();
   SYS_TABS.forEach(k => { $('pane-' + k).scrollTop = 0; });
-  if(!opts.stay && (!S.tab || S.tab === 'list')) setTab(store.get('swsTab', 'overview'));
+  if(!opts.stay && (!S.tab || S.tab === 'list' || S.tab === 'summary')) setTab(store.get('swsTab', 'overview'));
 }
 function destroyCharts(){
   ['lv-canvas', 'pr-canvas', 'cmp-canvas', 'k-canvas', 'dm-canvas'].forEach(id => { const c = Chart.getChart(id); if(c) c.destroy(); });
@@ -770,12 +929,12 @@ function clearSel(){
   destroyCharts(); S.layers.focus.clearLayers(); S.layers.ref.clearLayers();
   const lg = $('map-legend'); if(lg) lg.classList.remove('has-sel');
   document.querySelectorAll('#list tr.cur').forEach(tr => tr.classList.remove('cur'));
-  renderNoSel(); renderMapSystems(); setTab('list');
+  renderNoSel(); renderMapSystems(); renderPeek(); setTab('list');
 }
 function renderNoSel(){
   $('panel-head').innerHTML = '<div class="none"><b>No system selected.</b> Pick one in the list or on the map; its overview, water levels, precipitation and pumping open in the tabs below.</div>';
   SYS_TABS.forEach(k => { $('pane-' + k).innerHTML = '<div class="empty"><b>Choose a system</b> in the Systems tab or on the map.</div>'; });
-  document.querySelectorAll('#panel-tabs .dtab.sys').forEach(b => b.classList.add('dis'));
+  document.querySelectorAll('#panel-tabs .dtab.sys').forEach(b => { b.classList.add('dis'); b.setAttribute('aria-disabled', 'true'); });
 }
 function renderDetail(){
   const el = $('panel'), sys = S.byId.get(S.sel); if(!sys) return;
@@ -785,7 +944,7 @@ function renderDetail(){
   const rows = sys.wells.map((w, wi) => {
     const o = w._ose, key = srcKey(sys, w), ch = choices()[key], cands = (w.cand || []).filter(c => !o || c.pod !== o.pod), intake = intakeOf(sys, w);
     let h = `<tr><td><b>${esc(w.name || 'Supply well')}</b><small>${esc(w.fid)}${w.water === 'SW' ? ' · surface water' : ''}${w.avail ? ' · ' + esc(AVAIL[w.avail] || w.avail) : ''}</small></td>
-      <td><span class="m">${w.depth ? fmt(w.depth) + ' ft' : '–'}</span><small>${w.swl ? 'static ' + fmt(w.swl) + ' ft' + (w.swl_date ? ' (' + w.swl_date.slice(0, 4) + ')' : '') : ''}</small></td>
+      <td><span class="m">${w.depth ? fmt(w.depth) + ' ft' : '–'}</span><small>${w.swl ? 'static ' + fmt(w.swl) + ' ft' + (w.swl_date ? ' (' + w.swl_date.slice(0, 4) + ')' : '') : ''}</small>${w.unit ? `<small title="Geologic unit, from the ${esc(w.unit_from || 'records')}">${esc(unitTxt(unitCodes(w.unit)))}</small>` : ''}</td>
       <td>${o ? `<b class="m">${esc(o.pod)}</b> ${howTag(o)}<small>${esc([o.use, o.depth ? fmt(o.depth) + ' ft deep' : '', screens(o), o.plss ? 'located by PLSS section' : '', o.year ? 'drilled ' + o.year : ''].filter(Boolean).join(' · '))}</small>`
         : `<span style="color:var(--muted)">${ch && ch.pod === null ? 'rejected by you' : 'no record matched'}</span>`}
         ${cands.length ? `<div class="noprint"><button class="linkbtn" data-cands="${wi}">${open.has(key) ? 'Hide' : 'Show'} ${cands.length} unconfirmed record${cands.length === 1 ? '' : 's'} nearby</button></div>` : ''}
@@ -800,13 +959,14 @@ function renderDetail(){
     return h;
   }).join('');
   const refs = refList(sys);
-  const refOpts = refs.map(r => { const w = WL(r.i); return `<option value="${r.i}" ${r.i === S.ref ? 'selected' : ''}>${esc(w.name)} · ${r.own ? 'supply well' : 'nearby, ' + dist(r.d)} · ${w.first.slice(0, 4)}–${w.last.slice(0, 4)}${w.depth ? ' · ' + fmt(w.depth) + ' ft deep' : ''}</option>`; }).join('');
+  const refOpts = refs.map(r => { const w = WL(r.i); return `<option value="${r.i}" ${r.i === S.ref ? 'selected' : ''}>${esc(w.name)} · ${r.own ? 'supply well' : 'nearby, ' + dist(r.d)} · ${w.first.slice(0, 4)}–${w.last.slice(0, 4)}${w.depth ? ' · ' + fmt(w.depth) + ' ft deep' : ''}${w.units.length ? ' · ' + unitTxt(w.units) : ''}${!r.own && DEPTH_WORD[r.sim] ? ' · ' + DEPTH_WORD[r.sim] : ''}</option>`; }).join('');
   const refNow = refs.find(r => r.i === S.ref), wNow = refNow ? WL(refNow.i) : null;
   const pumpYrs = [...sys._pumpYrs.keys()].sort((a, b) => a - b);
   const dmTxt = sys._dm == null ? (S.droughtErr ? 'not reachable' : 'loading…') : sys._dm < 0 ? 'none this week' : 'D' + sys._dm + ' ' + DM_NAMES[sys._dm];
   $('panel-head').innerHTML = `<div class="ph"><div><h2>${esc(sys.name)}</h2><div class="sub">${esc(sys.id)} · ${esc([sys.city, sys.county + ' County'].filter(Boolean).join(', '))}${sys.office ? ' · NMED ' + esc(sys.office) : ''}${sys.type !== 'C' ? ' · ' + esc(TYPE_NAMES[sys.type] || sys.type) + ' system' : ''}${TM.has(sys.id) ? ' · Thornburg Monitoring' : ''}${cands().has(sys.id) ? ' · candidate' : ''}</div></div>
-      <div class="spacer"></div><div class="acts noprint"><button class="btn small ${cands().has(sys.id) ? 'on' : ''}" id="btn-cand" title="Mark this system for the project's shortlist of candidate systems (kept in this browser)">${cands().has(sys.id) ? '★ Candidate' : '☆ Add to candidates'}</button>
-        <button class="btn small" id="btn-print" title="A printable summary of every tab (or save it as a PDF from the print dialog); it doubles as a data review for the operator">Print summary</button>
+      <div class="spacer"></div><div class="acts noprint"><button class="btn small ${cands().has(sys.id) ? 'on' : ''}" id="btn-cand" title="Mark this system for the project's shortlist of candidate systems (kept in this browser)">${cands().has(sys.id) ? '★ Candidate' : '☆ <span class="dsk">Add to candidates</span><span class="mob-t">Candidate</span>'}</button>
+        <button class="btn small" id="btn-print" title="A printable summary of every tab (or save it as a PDF from the print dialog); it doubles as a data review for the operator">Print<span class="dsk"> summary</span></button>
+        <button class="btn small mob-only" id="btn-onmap" title="Show this system on the map">Map</button>
         <button class="btn small" id="btn-unsel" title="Close this system and go back to the list" aria-label="Close this system">✕</button></div></div>`;
   $('pane-overview').innerHTML = `
   <div class="card">
@@ -829,7 +989,8 @@ function renderDetail(){
   <div class="card">
     <h3>Water levels and drought triggers<span class="spacer"></span><button class="btn mini noprint" data-png="lv-canvas" title="Save the chart as an image">PNG</button></h3>
     ${refs.length ? `<div class="refpick noprint"><label for="lv-ref">Well to chart</label><select id="lv-ref">${refOpts}</select>
-      ${wNow ? `<span class="ref-info"><span class="tag ${refNow.own ? 'own' : 'near'}">${refNow.own ? 'supply well' : 'nearby'}</span> ${esc(wNow.source)} · ${refNow.own ? esc(refNow.how) : dist(refNow.d) + ' away'} · ${fmt(wNow.n)} readings</span>` : ''}</div>` : ''}
+      ${wNow ? `<span class="ref-info"><span class="tag ${refNow.own ? 'own' : 'near'}">${refNow.own ? 'supply well' : 'nearby'}</span> ${esc(wNow.source)} · ${refNow.own ? esc(refNow.how) : dist(refNow.d) + ' away'} · ${esc(depthTxt(wNow))}${wNow.units.length ? ' · ' + esc(unitTxt(wNow.units)) : ''}${!refNow.own && DEPTH_WORD[refNow.sim] && refNow.sim !== 'unknown' ? ' · ' + DEPTH_WORD[refNow.sim] : ''} · ${fmt(wNow.n)} readings</span>` : ''}</div>` : ''}
+    ${depthNote(sys)}
     <div class="tools noprint">
       <label>Show <select id="lv-years"><option value="10">10 years</option><option value="20">20 years</option><option value="40">40 years</option><option value="0">whole record</option></select></label>
       <label title="Years whose readings set the normal range (blank: the whole record)">Baseline <input type="number" id="lv-bfrom" placeholder="from" value="${trig.baseFrom ?? ''}"> – <input type="number" id="lv-bto" placeholder="to" value="${trig.baseTo ?? ''}"></label>
@@ -892,9 +1053,10 @@ function renderDetail(){
       <p class="hint">Diversion-meter totals by OSE accounting year from the State Engineer's NMWRRS reports, for the ${sys._nPump} of ${sys.wells.length} supply wells whose matched OSE record has meter readings, with the meter readings the OSE Meter Harvester flags as bad left out (see the checks below)${S.partialYr && pumpYrs.includes(S.partialYr) ? `; ${S.partialYr} is a partial year` : ''}. ⚠ marks years with flagged readings. Gallons per person per day uses NMED's population served. Change: ${esc(sys._pumpChg == null ? sys._pumpChgWhy || 'too few years' : (sys._pumpChg > 0 ? '+' : '') + fmt(sys._pumpChg) + '%, ' + sys._pumpChgWhy)}.</p>`
       : `<p class="hint" style="margin:0">No metered pumping was found for this system's matched OSE records.${sys._nOse < sys.wells.length ? ' Some supply wells have no matched OSE record; accepting the right one in the Overview tab adds its meter readings.' : ''}</p>`}
   </div>
-  ${pumpYrs.length ? pumpChecksHtml(sys) : ''}
+  ${pumpYrs.length ? stateCmpHtml(sys) + pumpChecksHtml(sys) : ''}
   <div id="print-foot">Printed ${today} from the NM Small Water Systems Drought Tool. Sources: NMED Drinking Water Bureau sources; NM Office of the State Engineer Waters-to-Wells records and NMWRRS meter reports; NM Unified Water Data API water levels; U.S. Drought Monitor (NDMC, USDA, NOAA). Triggers are screening values set for planning, not regulatory limits.</div>`;
   if($('lv-ref')) $('lv-ref').addEventListener('change', e => { S.ref = +e.target.value; renderDetail(); });
+  document.querySelectorAll('[data-goto="filters"]').forEach(x => x.addEventListener('click', () => { shut('side', false); mview('side'); sideTab('filters'); const f = $('f-dtol'); if(f){ f.scrollIntoView({block: 'center'}); f.focus(); } }));
   $('lv-years').value = String(trig.years);
   $('lv-years').addEventListener('change', e => { setTrig(sys.id, {years: +e.target.value}); renderLevels(); });
   const setBase = () => { const a = $('lv-bfrom').value, b = $('lv-bto').value; setTrig(sys.id, {baseFrom: a === '' ? null : +a, baseTo: b === '' ? null : +b}); renderLevels(); };
@@ -911,7 +1073,7 @@ function renderDetail(){
   el.querySelectorAll('[data-png]').forEach(b => b.addEventListener('click', () => savePng(b.dataset.png, sys)));
   $('btn-print').addEventListener('click', doPrint);
   $('btn-cand').addEventListener('click', () => { setCand(sys.id, !cands().has(sys.id)); renderList(); renderDetail(); });
-  $('btn-unsel').addEventListener('click', clearSel);
+  $('btn-unsel').addEventListener('click', clearSel); $('btn-onmap').addEventListener('click', () => mview('map'));
   el.querySelectorAll('[data-ref]').forEach(b => b.addEventListener('click', () => { S.ref = +b.dataset.ref; renderDetail(); if(b.closest('#pane-overview')) setTab('levels'); }));
   el.querySelectorAll('[data-cands]').forEach(b => b.addEventListener('click', () => { const k = srcKey(sys, sys.wells[+b.dataset.cands]); open.has(k) ? open.delete(k) : open.add(k); renderDetail(); }));
   el.querySelectorAll('[data-accept]').forEach(b => b.addEventListener('click', () => { setChoice(srcKey(sys, sys.wells[+b.dataset.accept]), {pod: b.dataset.pod, at: today}); refresh(); toast('Accepted ' + b.dataset.pod + ' as this supply well\'s OSE record'); }));
@@ -920,21 +1082,21 @@ function renderDetail(){
   el.querySelectorAll('[data-intake]').forEach(inp => inp.addEventListener('change', () => { setIntake(sys, sys.wells[+inp.dataset.intake], inp.value); renderLevels(); }));
   renderFocusMap(sys); renderUsdm(); renderLevels(); renderPumping(sys);
 }
-// the depth that "water above the pump" is measured to: the pump intake depth entered for the well; with none entered, nothing is
-// guessed - the deepest the pump can be is used instead and labelled as such: the bottom of the screen (OSE well log), else the
-// bottom of the well (OSE, else NMED). A real pump intake is at or above that, so the trigger then fires late, never early.
-function floorOf(w){
-  const o = w._ose;
-  if(o && o.pbot) return {ft: o.pbot, from: 'bottom of the screen (OSE ' + o.pod + ')', short: 'Bottom of screen'};
+// the depth the "close to the bottom" trigger is measured to: the pump intake depth when one is entered for the supply well (better,
+// but rarely known), else the total depth of the well: the OSE well record's, else NMED's, else the water-level well's. Nothing is
+// guessed. For a nearby well it does not apply: its bottom says nothing about the system's well.
+function floorOf(w, ref){
+  const o = w._ose, wl = ref != null ? WL(ref) : null;
   if(o && o.depth) return {ft: o.depth, from: 'bottom of the well (OSE ' + o.pod + ')', short: 'Bottom of well'};
   if(w.depth) return {ft: w.depth, from: 'bottom of the well (NMED)', short: 'Bottom of well'};
+  if(wl && wl.depth) return {ft: wl.depth, from: 'bottom of the well (' + wl.source + ')', short: 'Bottom of well'};
   return null;
 }
 function intakeForRef(sys, ref){
   if(ref === undefined) ref = S.ref;
   const w = sys.wells.find(w => w._own.includes(ref)); if(!w) return null;
   const v = intakeOf(sys, w); if(v != null) return {ft: v, from: 'pump intake', short: 'Pump intake', entered: true};
-  const f = floorOf(w); return f ? Object.assign({entered: false}, f) : {ft: null, from: ''};
+  const f = floorOf(w, ref); return f ? Object.assign({entered: false}, f) : {ft: null, from: ''};
 }
 async function renderLevels(){
   const sys = S.byId.get(S.sel); if(!sys) return;
@@ -958,24 +1120,26 @@ async function renderLevels(){
   const accent = cssv('--accent'), muted = cssv('--muted'), ink = cssv('--ink-2'), warn = cssv('--warn'), watch = cssv('--watch'), emerg = cssv('--emerg');
   const tEnd = nowDec(), t1 = series[series.length - 1].t, t0 = trig.years ? Math.max(Math.floor(series[0].t), Math.floor(tEnd - trig.years)) : Math.floor(series[0].t), shown = series.filter(p => p.t >= t0 - 1e-9);
   const BL = baseline(series.slice(0, -1), trig.baseFrom, trig.baseTo), cache = new Map();
-  const bandAt = m => { if(!cache.has(m)){ const v = BL.forMonth(m); cache.set(m, v.length >= MIN_BASE ? {lo: pct(v, 1 - trig.pWatch / 100), w: pct(v, trig.pWatch / 100), x: pct(v, trig.pWarn / 100), mx: v[v.length - 1]} : null); } return cache.get(m); };
+  const bandAt = m => { if(!cache.has(m)){ const v = BL.forMonth(m); cache.set(m, v.length >= MIN_BASE ? {lo: pct(v, .25), w: pct(v, .75)} : null); } return cache.get(m); };
   const band = [];
   if(BL.seasonal){ for(let y = Math.floor(t0); y <= Math.floor(tEnd); y++) for(let m = 1; m <= 12; m++){ const t = y + (m - 0.5) / 12; if(t < t0 - 0.5 / 12 || t > tEnd + 0.5 / 12) continue; const b = bandAt(m); if(b) band.push({t, ...b}); } }
   else { const b = bandAt(1); if(b) band.push({t: t0, ...b}, {t: tEnd, ...b}); }
   const ds = [];
   if(band.length){
-    ds.push({label: BL.seasonal ? 'Normal range for the time of year' : 'Normal range (whole baseline)', data: band.map(b => ({x: b.t, y: b.lo})), borderWidth: 0, pointRadius: 0, fill: false, order: 9});
+    ds.push({label: BL.seasonal ? 'Typical range for the time of year (middle half)' : 'Typical range (middle half of the record)', data: band.map(b => ({x: b.t, y: b.lo})), borderWidth: 0, pointRadius: 0, fill: false, order: 9});
     ds.push({label: '_hi', data: band.map(b => ({x: b.t, y: b.w})), borderWidth: 0, pointRadius: 0, fill: '-1', backgroundColor: hexA(accent, .16), order: 9});
-    ds.push({label: `Watch (deeper than the ${trig.pWatch}th percentile)`, data: band.map(b => ({x: b.t, y: b.w})), borderColor: watch, borderWidth: 1.2, borderDash: [4, 3], pointRadius: 0, fill: false, order: 8});
-    ds.push({label: `Warning (${trig.pWarn}th)`, data: band.map(b => ({x: b.t, y: b.x})), borderColor: warn, borderWidth: 1.2, borderDash: [4, 3], pointRadius: 0, fill: false, order: 8});
-    ds.push({label: 'Emergency (deeper than any baseline reading)', data: band.map(b => ({x: b.t, y: b.mx})), borderColor: emerg, borderWidth: 1.2, borderDash: [2, 3], pointRadius: 0, fill: false, order: 8});
   }
+  if(st.trend){ const T = st.trend, tc = cssv(LEVEL_VAR[st.trendLevel] || '--muted');
+    ds.push({label: `Trend ${T.from}–${T.to}: ${T.slope > 0 ? 'falling' : 'rising'} ${fmt(Math.abs(T.slope), 2)} ft/yr${T.p > TREND_P ? ' (not significant)' : ''}`, data: [{x: T.t0, y: T.ic + T.slope * T.t0}, {x: T.t1, y: T.ic + T.slope * T.t1}], borderColor: tc, borderWidth: 2.4, borderDash: T.p > TREND_P ? [5, 4] : [], pointRadius: 0, fill: false, order: 3}); }
   ds.push({label: 'Monthly depth to water', data: shown.map(p => ({x: p.t, y: p.v})), borderColor: hexA(ink, .55), borderWidth: 1, pointRadius: shown.length > 300 ? 0 : 2.5, pointBackgroundColor: accent, pointBorderColor: accent, tension: 0, order: 2,
     segment: {borderColor: c => (c.p1.parsed.x - c.p0.parsed.x) > 3 ? 'transparent' : undefined}});
   const lastP = series[series.length - 1], lc = cssv(LEVEL_VAR[st.level] || '--muted');
   ds.push({label: 'Latest reading', data: [{x: lastP.t, y: lastP.v}], pointRadius: 6, pointStyle: 'rectRot', borderColor: lc, backgroundColor: lc, showLine: false, order: 1});
   const hline = (label, y, color, dash) => ds.push({label, data: [{x: t0, y}, {x: tEnd, y}], borderColor: color, borderWidth: 1.6, borderDash: dash, pointRadius: 0, fill: false, order: 7});
-  if(intake && intake.ft){ hline(intake.short + ' ' + fmt(intake.ft) + ' ft' + (intake.entered ? '' : ' (no pump depth entered)'), intake.ft, cssv('--ink-1'), intake.entered ? [] : [2, 3]); hline(`Warning: ${trig.ftWarn} ft of water above it`, intake.ft - trig.ftWarn, warn, [6, 4]); }
+  if(intake && intake.ft){
+    hline(intake.short + ' ' + fmt(intake.ft) + ' ft', intake.ft, cssv('--ink-1'), []);
+    [['btWatch', 'Watch', watch], ['btWarn', 'Warning', warn], ['btEmerg', 'Emergency', emerg]].forEach(([k, l, c]) => { const q = trig[k]; if(q != null && q !== '' && isFinite(q)) hline(`${l}: within ${q}% of the ${intake.entered ? 'intake depth' : 'well depth'}`, intake.ft * (1 - q / 100), c, [6, 4]); });
+  }
   S.view = {t0, t1: tEnd};
   S.lvChart = new Chart(cv.getContext('2d'), {type: 'line', data: {datasets: ds}, options: {responsive: true, maintainAspectRatio: false, animation: false, parsing: false,
     plugins: {swsSync: {on: true}, swsShade: {on: !!($('lv-shade') && $('lv-shade').checked)}, legend: {labels: {color: ink, usePointStyle: true, boxWidth: 10, filter: it => !it.text.startsWith('_')}},
@@ -983,44 +1147,117 @@ async function renderLevels(){
     scales: {x: timeAxis(t0, tEnd),
       y: {reverse: true, afterFit: fitY, ticks: {color: muted}, grid: {color: 'rgba(125,136,115,.2)'}, title: {display: true, text: 'Depth to water (ft below land surface)', color: muted}}}}});
   // status text
-  const w = WL(i), ref = refList(sys).find(r => r.i === i), lbl = {normal: 'Normal', watch: 'Watch', warning: 'Warning', emergency: 'Emergency', none: st.stale ? 'No current status' : 'No status'}[st.level];
+  const w = WL(i), ref = refList(sys).find(r => r.i === i), lbl = {normal: 'Normal', notsig: 'Not significant', watch: 'Watch', warning: 'Warning', emergency: 'Emergency', none: st.stale ? 'No current status' : 'No status'}[st.level];
   const mon = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'], win = m => [mon[(m + 10) % 12], mon[m - 1], mon[m % 12]].join('–');
   const bYrs = (trig.baseFrom || trig.baseTo) ? `${trig.baseFrom || 'start'}–${trig.baseTo || 'end'}` : 'the whole record';
   let why = `<b>Latest reading:</b> ${esc(lastP.last)}, ${fmt(lastP.v, 1)} ft below land surface at ${esc(w.name)}${ref && ref.own ? ' (one of the system\'s supply wells)' : ref ? ', a nearby well ' + dist(ref.d) + ' from the system' : ''}.`;
-  if(st.rank != null) why += `<br><b>${st.seasonal ? 'Time of year' : 'History'}:</b> deeper than ${fmt(st.rank)}% of the ${st.nBase} ${st.seasonal ? win(lastP.m) + ' ' : ''}readings from ${bYrs}${st.seasonal ? '' : ' (too few readings for each time of year, so the whole record is the baseline)'}.`;
-  else why += `<br>Fewer than ${MIN_BASE} baseline readings, so no level trigger can be set yet.`;
-  if(st.above != null) why += `<br><b>Water above the ${esc(intake.from)}:</b> ${fmt(st.above, 1)} ft (at ${fmt(st.intake)} ft)${intake.entered ? '' : '. No pump depth has been entered, so this is the most water the pump could have; enter the pump intake depth in the table above'}.`;
-  else if(intake && !intake.ft) why += '<br>No pump depth, screen or well depth is known for this well: enter the pump intake depth in the table above to add the water-above-the-pump trigger.';
-  else if(!intake) why += '<br>This is a nearby well, not one of the system\'s supply wells, so only its level against its own history is used.';
-  if(st.stale) why = `<b>No current status:</b> the latest reading is ${Math.floor(st.ageMonths / 12)} years old (it would have been <i>${esc(st.levelThen)}</i> then).<br>` + why;
+  const T = st.trend, part = l => l ? ` → <b>${esc(LEVEL_WORD[l] || l)}</b>` : '';
+  if(T) why += `<br><b>Trend, last ${trig.trendYears} years:</b> ${T.slope > 0 ? 'falling' : 'rising'} ${fmt(Math.abs(T.slope), 2)} ft/yr (${T.from}–${T.to}${T.ext ? `, reaching back past ${trig.trendYears} years to have 6 readings` : ''}, ${T.n} monthly values, Theil-Sen; Mann-Kendall p = ${T.p < .001 ? '<0.001' : T.p.toFixed(3)}${T.p > TREND_P ? ', not statistically significant: it needs p ≤ ' + TREND_P : ''})${part(st.trendLevel)}.${st.trendLevel === 'notsig' ? ` The rate is past the <i>${esc(LEVEL_WORD[st.trendRate])}</i> limit, but the readings are too scattered (or too few) to be sure the water is really falling at that rate. It could be a real decline: more readings, or a longer record, will tell.` : ''}`;
+  else why += `<br><b>Trend:</b> too few readings (6 monthly values over at least 3 years are needed, within ${2 * trig.trendYears} years at most).`;
+  if(st.above != null) why += `<br><b>Water above the ${esc(intake.from)}:</b> ${fmt(st.above, 1)} ft of ${fmt(st.bottom)} ft, ${fmt(st.leftPct, 1)}% of the depth${part(st.bottomLevel)}.${intake.entered ? '' : ' The pump sits higher than the bottom, so it runs short sooner: enter its intake depth in the Overview tab if it is known.'}`;
+  else if(intake && !intake.ft) why += '<br>No well depth or pump depth is known for this well, so the closeness to the bottom is not checked. Enter the pump intake depth in the Overview tab to add it.';
+  else if(!intake) why += '<br>This is a nearby well, not one of the system\'s supply wells, so only its trend is used (its bottom says nothing about the system\'s wells).';
+  if(st.rank != null) why += `<br><span class="hint">For context (not a trigger): deeper than ${fmt(st.rank)}% of the ${st.nBase} ${st.seasonal ? win(lastP.m) + ' ' : ''}readings from ${bYrs}.</span>`;
+  if(st.stale) why = `<b>No current status:</b> the latest reading is ${Math.floor(st.ageMonths / 12)} years old (it would have been <i>${esc(LEVEL_WORD[st.levelThen] || st.levelThen)}</i> then).<br>` + why;
   else if(st.ageMonths > 12) why += `<br><span class="up">The latest reading is ${Math.floor(st.ageMonths / 12)} year${st.ageMonths >= 24 ? 's' : ''} old.</span>`;
-  const tr = trend10(series); if(tr) why += `<br><b>Trend:</b> ${tr.slope > 0 ? 'falling' : 'rising'} ${fmt(Math.abs(tr.slope), 2)} ft/yr (Theil-Sen, ${tr.from}–${tr.to}).`;
   stEl.innerHTML = `<div class="status ${st.level}"><div class="lvl"><i style="background:var(${LEVEL_VAR[st.level]})"></i>${lbl}</div><div class="why">${why}<span id="why-dm"></span><span id="why-precip"></span></div></div>`;
   whyDm();
   const dot = l => `<span class="dot" style="background:var(${LEVEL_VAR[l]})"></span>`;
+  const own = trigOwn(sys.id), base = trigBase();
+  const num = (k, label, min, max, step) => `<input type="number" data-t="${k}" aria-label="${label}${own.includes(k) ? ' (this system\'s own value)' : ''}" min="${min}" ${max ? `max="${max}"` : ''} step="${step || 'any'}" value="${trig[k] == null ? '' : trig[k]}" placeholder="–"${own.includes(k) ? ` class="own" title="This system's own value (the starting value is ${base[k] == null ? 'blank' : base[k]})"` : ''}>`;
   trEl.innerHTML = `<table>
-    <tr><td colspan="2" class="grp">Level against the well's history</td></tr>
-    <tr><td>${dot('watch')}Watch</td><td>deeper than the <input type="number" data-t="pWatch" aria-label="Watch percentile" min="50" max="99" value="${trig.pWatch}">th percentile of the baseline</td></tr>
-    <tr><td>${dot('warning')}Warning</td><td>deeper than the <input type="number" data-t="pWarn" aria-label="Warning percentile" min="50" max="99" value="${trig.pWarn}">th percentile</td></tr>
-    <tr><td>${dot('emergency')}Emergency</td><td>deeper than any baseline reading</td></tr>
-    <tr><td colspan="2" class="grp">Water above the pump (supply wells only)</td></tr>
-    <tr><td>${dot('watch')}Watch</td><td>less than <input type="number" data-t="ftWatch" aria-label="Watch: feet of water above the pump" min="0" value="${trig.ftWatch}"> ft</td></tr>
-    <tr><td>${dot('warning')}Warning</td><td>less than <input type="number" data-t="ftWarn" aria-label="Warning: feet of water above the pump" min="0" value="${trig.ftWarn}"> ft</td></tr>
-    <tr><td>${dot('emergency')}Emergency</td><td>less than <input type="number" data-t="ftEmerg" aria-label="Emergency: feet of water above the pump" min="0" value="${trig.ftEmerg}"> ft</td></tr>
-  </table><p class="hint">Starting values. Set them with the system's operator; they are kept in this browser for this system and printed with the summary.</p>`;
-  trEl.querySelectorAll('input[data-t]').forEach(inp => inp.addEventListener('change', () => { const v = +inp.value; if(isFinite(v)){ setTrig(sys.id, {[inp.dataset.t]: v}); renderLevels(); } }));
+    <tr><td colspan="2" class="grp">Trend over the last ${num('trendYears', 'Years of readings for the trend', 3, 50, 1)} years</td></tr>
+    <tr><td>${dot('watch')}Watch</td><td>falling faster than ${num('trWatch', 'Watch: falling faster than, ft per year', 0)} ft/yr</td></tr>
+    <tr><td>${dot('warning')}Warning</td><td>falling faster than ${num('trWarn', 'Warning: falling faster than, ft per year', 0)} ft/yr</td></tr>
+    <tr><td>${dot('emergency')}Emergency</td><td>falling faster than ${num('trEmerg', 'Emergency: falling faster than, ft per year', 0)} ft/yr</td></tr>
+    <tr><td colspan="2" class="grp" title="Measured to the pump intake instead when its depth is entered in the Overview tab">Near the bottom of the well (supply wells)</td></tr>
+    <tr><td>${dot('watch')}Watch</td><td>within ${num('btWatch', 'Watch: water within this percent of the depth from the bottom', 0, 100)}% of its depth</td></tr>
+    <tr><td>${dot('warning')}Warning</td><td>within ${num('btWarn', 'Warning: water within this percent of the depth from the bottom', 0, 100)}%</td></tr>
+    <tr><td>${dot('emergency')}Emergency</td><td>within ${num('btEmerg', 'Emergency: water within this percent of the depth from the bottom', 0, 100)}%</td></tr>
+  </table>
+  <div class="trig-acts noprint"><button type="button" class="btn small" id="trig-all" title="Make the values in this table the starting values for every system that has no value of its own">Use these for every system</button>${own.length ? '<button type="button" class="btn small" id="trig-reset" title="Drop this system\'s own values and use the starting values">Back to the starting values</button>' : ''}</div>
+  <p class="hint">${own.length ? `<b>Outlined:</b> this system's own value${own.length === 1 ? '' : 's'}; the rest are the starting values. ` : 'These are the starting values for every system. '}Starting values: from the project lead, to set with each system's operator; a blank box leaves that level out. The status is the more severe of the two. A trend is significant when the Mann-Kendall test puts it at p ≤ ${TREND_P}; one past a limit that isn't significant shows as <i>not significant</i>, not as normal. Kept in this browser for this system, printed with the summary and saved with Your choices.</p>`;
+  trEl.querySelectorAll('input[data-t]').forEach(inp => inp.addEventListener('change', () => { const s = inp.value.trim(), v = s === '' ? null : +s;
+    if(s !== '' && !isFinite(v)) return; if(inp.dataset.t === 'trendYears' && !(v >= 3)) { inp.value = trig.trendYears; return; }
+    setTrig(sys.id, {[inp.dataset.t]: v}); renderLevels(); }));
+  $('trig-all').addEventListener('click', () => { const b = {}; TRIG_LIMITS.forEach(k => { b[k] = trig[k] == null ? null : trig[k]; }); setTrigBase(b);
+    const all = store.get('swsTrig', {}); if(all[sys.id]){ TRIG_LIMITS.forEach(k => delete all[sys.id][k]); store.set('swsTrig', all); }
+    renderLevels(); updateLvlCells(); renderFacets(); scheduleLvl(); scheduleSummary();
+    toast('These triggers are now the starting values for every system without its own. Save as file (Systems tab) to share them.'); });
+  if($('trig-reset')) $('trig-reset').addEventListener('click', () => { const all = store.get('swsTrig', {}); if(all[sys.id]){ TRIG_LIMITS.forEach(k => delete all[sys.id][k]); store.set('swsTrig', all); } S.lvl.delete(sys.id); renderLevels(); updateLvlCells(); toast('This system uses the starting values again'); });
   S.layers.ref.clearLayers();   // the chart well: a plain ring (status colours stay off the map)
   [[5, '#fff'], [2.2, MAPC.ink]].forEach(([wt, c]) => L.circleMarker([w.lat, w.lon], {radius: 10, color: c, weight: wt, fill: false, interactive: false}).addTo(S.layers.ref));
   renderPrecip(); renderUsdm();
 }
 // the pumping data checks for one system: what was checked, what was found, and what was left out
+// ---- pumping compared with the state: the central tendencies of every metered system in a reference group, statewide (whatever is
+// chosen in the left panel), against which one system, or the systems listed, can be read. Figures outside the plausible range the pumping
+// checks use as too high (over 1,000 gallons per person per day, usually a meter or population problem) are left out of the statewide
+// figures, and a system's own such figure is shown but not ranked. Low figures stay in (the user's rule, Nov 30): they are flagged
+// in the checks, but a system that pumps little, or has unmetered wells, is not ruled out.
+const quant = (a, q) => { if(!a.length) return NaN; const s = Float64Array.from(a).sort(), i = (s.length - 1) * q, lo = Math.floor(i); return s[lo] + (s[Math.min(lo + 1, s.length - 1)] - s[lo]) * (i - lo); };
+const PUMP_MEASURES = [
+  {k: 'gpcd', t: 'Gallons per person per day', unit: 'gal/person/day', v: s => s._gpcd, ok: v => v > 0 && v <= PUMP_CHECK.highGpcd, f: v => fmt(v),
+    how: 'the latest complete metered year, over NMED\'s population served'},
+  {k: 'chg', t: 'Pumping change', unit: '%', v: s => s._pumpChg, ok: v => isFinite(v) && Math.abs(v) <= 500, f: v => (v > 0 ? '+' : '') + fmt(v) + '%',
+    how: 'the latest three years against the three before (or two against two), as in the list'},
+  {k: 'af', t: 'Pumped in the latest complete year', unit: 'AF', v: s => s._pumpAf, ok: v => v > 0, f: v => fmt(v, v < 10 ? 1 : 0) + ' AF',
+    how: 'acre-feet, matched and metered supply wells only; it grows with the system, so read it against the same size class'},
+];
+// the reference groups: the project's scope statewide, and the system's own EPA size class (community systems)
+const SIZE_RANGE = {'very small': '25–500 people', small: '501–3,300 people', medium: '3,301–10,000 people', large: '10,001–100,000 people', 'very large': 'over 100,000 people'};
+const REF_GROUPS = {
+  scope: {t: 'all small and very small community systems (up to 3,300 people)', test: s => s.type === 'C' && s.pop <= SCOPE_POP},
+  size: sz => ({t: `${sz} community systems only (${SIZE_RANGE[sz] || sz})`, test: s => s.type === 'C' && s.size === sz}),
+};
+function pumpRefOf(key, test){
+  if(S.pumpRef && S.pumpRef.has(key)) return S.pumpRef.get(key);
+  const rs = S.sys.filter(s => test(s) && s._pumpYrs.size), out = {systems: rs.length};
+  PUMP_MEASURES.forEach(m => { const v = rs.map(m.v).filter(x => x != null && m.ok(x));
+    out[m.k] = {n: v.length, vals: Float64Array.from(v).sort(), med: median(v), q1: quant(v, .25), q3: quant(v, .75), p10: quant(v, .1), p90: quant(v, .9)}; });
+  if(S.pumpRef) S.pumpRef.set(key, out); return out;
+}
+const refScope = () => pumpRefOf('scope', REF_GROUPS.scope.test);
+const refSize = sz => pumpRefOf('size:' + sz, REF_GROUPS.size(sz).test);
+// share of the reference values below v (ties count half), as a whole percent
+function pctRank(v, st){ const a = st.vals; if(!a.length) return null; let lo = 0, eq = 0; for(const x of a){ if(x < v) lo++; else if(x === v) eq++; } return Math.round(100 * (lo + eq / 2) / a.length); }
+// a strip: the middle 80% as a line, the middle half as a box, the median as a tick, this system as a dot
+function stripSvg(st, v, m){
+  if(!st.n) return '';
+  let lo = st.p10, hi = st.p90; if(v != null && isFinite(v)){ lo = Math.min(lo, v); hi = Math.max(hi, v); }
+  const pad = (hi - lo) * .06 || 1; lo -= pad; hi += pad;
+  const W = 300, x = t => 8 + (t - lo) / (hi - lo) * (W - 16);
+  return `<svg class="strip" viewBox="0 0 ${W} 30" aria-hidden="true">
+    <line x1="${x(st.p10)}" x2="${x(st.p90)}" y1="15" y2="15" class="s-line"/>
+    <rect x="${x(st.q1)}" y="8" width="${Math.max(1, x(st.q3) - x(st.q1))}" height="14" rx="3" class="s-box"/>
+    <line x1="${x(st.med)}" x2="${x(st.med)}" y1="5" y2="25" class="s-med"/>
+    ${v != null && isFinite(v) ? `<circle cx="${x(v)}" cy="15" r="6" class="s-dot"/>` : ''}
+    ${m.k === 'chg' && lo < 0 && hi > 0 ? `<line x1="${x(0)}" x2="${x(0)}" y1="2" y2="28" class="s-zero"/>` : ''}</svg>`;
+}
+function stateCmpHtml(sys){
+  const G = [['scope', REF_GROUPS.scope.t, refScope()]]; if(sys.type === 'C' && sys.size) G.push(['size', REF_GROUPS.size(sys.size).t, refSize(sys.size)]);
+  const rows = PUMP_MEASURES.map(m => {
+    const v = m.v(sys), has = v != null && isFinite(v), ok = has && m.ok(v), st0 = G[0][2][m.k];
+    const lines = G.map(([k, t, R]) => { const st = R[m.k]; if(!st.n) return `<li>No ${esc(t)} have this figure.</li>`;
+      const r = ok ? pctRank(v, st) : null;
+      return `<li><b>${esc(t.charAt(0).toUpperCase() + t.slice(1))}</b> (${st.n} with this figure): median ${m.f(st.med)}, middle half ${m.f(st.q1)} to ${m.f(st.q3)}${r != null ? `. This system is ${r >= 50 ? 'higher than ' + r : 'lower than ' + (100 - r)}% of them` : ''}.</li>`; }).join('');
+    return `<div class="cmp-row"><div class="cmp-h"><b>${esc(m.t)}</b><span class="cmp-v">${has ? esc(m.f(v)) : '–'}</span></div>
+      ${stripSvg(st0, ok ? v : null, m)}
+      <ul class="cmp-l">${!has ? '<li>No figure for this system.</li>' : !ok ? `<li>This system's figure is over ${fmt(PUMP_CHECK.highGpcd)} gallons per person per day, likely a meter or population problem (see the checks below), so it isn't ranked.</li>` : ''}${lines}</ul></div>`; }).join('');
+  return `<div class="card" id="state-cmp"><h3>Compared with the state</h3>
+    <p class="hint" style="margin:0 0 8px">Statewide, whatever is chosen in the left panel. Each strip shows all metered small and very small community systems in New Mexico: the line spans the middle 80%, the box the middle half, the tick the median; the dot is this system.</p>
+    ${rows}
+    <details class="how noprint"><summary>How to read this</summary><ul>${PUMP_MEASURES.map(m => `<li><b>${esc(m.t)}:</b> ${esc(m.how)}.</li>`).join('')}
+      <li>Only matched, metered supply wells count, for this system and for the others alike, so systems with unmetered wells read low. Only figures over ${fmt(PUMP_CHECK.highGpcd)} gallons per person per day (usually a meter or population problem) are left out of the statewide figures; low ones stay in.</li>
+      <li>"Higher than 72%" means 72% of the systems in that group have a lower figure. The groups are statewide, whatever is chosen in the left panel; the Summary tab compares the systems listed with the state.</li></ul></details></div>`;
+}
 function pumpChecksHtml(sys){
   const yrs = [...sys._pumpYrs.keys()].sort((a, b) => a - b), pods = sys.wells.map(w => w._ose).filter(o => o && o.pump);
   const minor = {}; pods.forEach(o => Object.entries(o.anom_minor || {}).forEach(([k, n]) => { minor[k] = (minor[k] || 0) + n; }));
   const A = sys._anoms, fixed = sys._pumpFixed;
   const flagsHtml = sys._pumpFlags.length ? `<ul class="checks-found">${sys._pumpFlags.map(f => `<li>${esc(f)}</li>`).join('')}</ul>` : '<p class="hint" style="margin:4px 0 0">Nothing found: no flagged readings in the last six years, a recent last year and a plausible use per person.</p>';
-  const fixedHtml = fixed.length ? `<div class="subh">Years whose total was corrected (${fixed.length})</div><div class="scroll-x"><table class="wells mini-t"><thead><tr><th>OSE year</th><th>As reported (OSE)</th><th>Used here</th><th>Difference</th></tr></thead><tbody>${fixed.slice().reverse().map(y => { const r = sys._pumpRep.get(y) || 0, c = sys._pumpYrs.get(y); return `<tr><td class="m">${y}</td><td class="m">${fmt(r, 2)} AF</td><td class="m">${fmt(c, 2)} AF</td><td class="m">${(c - r > 0 ? '+' : '') + fmt(c - r, 2)} AF</td></tr>`; }).join('')}</tbody></table></div>` : '';
-  const anomHtml = A.length ? `<div class="subh">Flagged meter readings (${A.length})</div><div class="scroll-x"><table class="wells mini-t"><thead><tr><th>OSE year</th><th>OSE record</th><th>What</th><th>Amount</th><th>Explanation</th></tr></thead><tbody>${A.map(a => `<tr><td class="m">${a.y || '–'}</td><td class="m">${esc(a.pod)}<small>${esc(a.d || 'annual total')}</small></td><td title="${esc((ANOM[a.t] || ['', ''])[1])}">${esc(anomName(a.t))}</td><td class="m">${a.af == null ? '–' : fmt(a.af, 2) + ' AF'}</td><td class="x">${esc(a.x)}</td></tr>`).join('')}</tbody></table></div>` : '';
+  const fixedHtml = fixed.length ? `<div class="subh">Years whose total was corrected (${fixed.length})</div><div class="scroll-x" tabindex="0" role="region" aria-label="Table, scrolls sideways"><table class="wells mini-t"><thead><tr><th>OSE year</th><th>As reported (OSE)</th><th>Used here</th><th>Difference</th></tr></thead><tbody>${fixed.slice().reverse().map(y => { const r = sys._pumpRep.get(y) || 0, c = sys._pumpYrs.get(y); return `<tr><td class="m">${y}</td><td class="m">${fmt(r, 2)} AF</td><td class="m">${fmt(c, 2)} AF</td><td class="m">${(c - r > 0 ? '+' : '') + fmt(c - r, 2)} AF</td></tr>`; }).join('')}</tbody></table></div>` : '';
+  const anomHtml = A.length ? `<div class="subh">Flagged meter readings (${A.length})</div><div class="scroll-x" tabindex="0" role="region" aria-label="Table, scrolls sideways"><table class="wells mini-t"><thead><tr><th>OSE year</th><th>OSE record</th><th>What</th><th>Amount</th><th>Explanation</th></tr></thead><tbody>${A.map(a => `<tr><td class="m">${a.y || '–'}</td><td class="m">${esc(a.pod)}<small>${esc(a.d || 'annual total')}</small></td><td title="${esc((ANOM[a.t] || ['', ''])[1])}">${esc(anomName(a.t))}</td><td class="m">${a.af == null ? '–' : fmt(a.af, 2) + ' AF'}</td><td class="x">${esc(a.x)}</td></tr>`).join('')}</tbody></table></div>` : '';
   const minorTxt = Object.keys(minor).length ? `Minor, kept in the totals: ${Object.entries(minor).map(([k, n]) => `${n} ${anomName(k).toLowerCase()}`).join(', ')}.` : '';
   return `<div class="card">
     <h3>Pumping data checks<span class="spacer"></span><button class="btn mini noprint" id="pump-qc-csv">Checks (CSV)</button></h3>
@@ -1064,14 +1301,14 @@ function renderFocusMap(sys){
   // nearby wells (triangles) first, so the supply wells (diamonds) sit on top
   refList(sys).forEach(r => { const w = WL(r.i);
     if(r.own){ const sw = sys.wells.find(x => x._own.includes(r.i)); if(sw && S.map.distance([sw.lat, sw.lon], [w.lat, w.lon]) < 30){ pts.push([w.lat, w.lon]); return; } }   // shown by its supply well's diamond
-    const mk = new TriMarker([w.lat, w.lon], {radius: 5.5, color: MAPC.edge, weight: 1, fillColor: r.own ? MAPC.own : MAPC.near, fillOpacity: 1});
-    mk.bindTooltip(`<b>${esc(w.name)}</b> · ${r.own ? 'water levels in a supply well' : 'nearby well, ' + dist(r.d)}<br>${esc(w.source)} · ${w.first.slice(0, 4)}–${w.last.slice(0, 4)}, ${w.n} readings · click to chart`);
-    mk.on('click', () => { if(S.drawing) return; S.ref = r.i; renderDetail(); setTab('levels'); }); mk.addTo(g);
+    const mk = new TriMarker([w.lat, w.lon], r.sim === 'unknown-out' ? {radius: 5.5, color: MAPC.edge, weight: 1.2, fillColor: '#fff', fillOpacity: 1} : {radius: 5.5, color: MAPC.edge, weight: 1, fillColor: r.own ? MAPC.own : MAPC.near, fillOpacity: 1});
+    mk.bindTooltip(`<b>${esc(w.name)}</b> · ${r.own ? 'water levels in a supply well' : 'nearby well, ' + dist(r.d)}, ${esc(depthTxt(w))}${w.units.length ? ', ' + esc(unitTxt(w.units)) : ''}${!r.own && DEPTH_WORD[r.sim] && r.sim !== 'unknown' ? ' (' + DEPTH_WORD[r.sim] + ')' : ''}<br>${esc(w.source)} · ${w.first.slice(0, 4)}–${w.last.slice(0, 4)}, ${w.n} readings · click to chart`);
+    mk.on('click', () => { if(S.drawing) return; S.ref = r.i; renderDetail(); setTab('levels'); mview('panel'); }); mk.addTo(g);
     if(r.own || r.d < radM * 0.6) pts.push([w.lat, w.lon]); });
   sys.wells.forEach(w => { const mon = w._own.length > 0;
     const mk = new DiaMarker([w.lat, w.lon], mon ? {radius: 6.5, color: '#fff', weight: 1.4, fillColor: MAPC.own, fillOpacity: 1} : {radius: 6.5, color: MAPC.ink, weight: 1.6, fillColor: '#fff', fillOpacity: 1});
     mk.bindTooltip(`<b>${esc(w.name || 'Supply well')}</b> · supply ${w.water === 'SW' ? 'source (surface water)' : 'well'}${w._ose ? '<br>OSE ' + esc(w._ose.pod) : ''}<br>${mon ? 'Water levels: ' + w._own.map(i => esc(WL(i).name)).join(', ') + ' · click to chart' : 'No water-level readings'}`);
-    if(mon) mk.on('click', () => { if(S.drawing) return; S.ref = w._own[0]; renderDetail(); setTab('levels'); });
+    if(mon) mk.on('click', () => { if(S.drawing) return; S.ref = w._own[0]; renderDetail(); setTab('levels'); mview('panel'); });
     mk.addTo(g); pts.push([w.lat, w.lon]); });
   if(S.fitFor !== sys.id){ S.fitFor = sys.id; try{ if(pts.length) S.map.fitBounds(L.latLngBounds(pts).pad(0.15), {maxZoom: 14, animate: false}); }catch(e){} }
 }
@@ -1110,7 +1347,7 @@ Chart.register({id: 'swsSync',
 function savePng(id, sys){
   const c = Chart.getChart(id); if(!c){ toast('Nothing to save yet'); return; }
   const a = document.createElement('a'); a.href = c.toBase64Image('image/png', 1);
-  a.download = `${sys ? sys.id + '_' : ''}${{'lv-canvas': 'water_levels', 'pr-canvas': 'precipitation', 'cmp-canvas': 'water_level_vs_precipitation', 'k-canvas': 'precipitation_period', 'dm-canvas': 'drought_monitor', 'pump-canvas': 'pumping'}[id] || id}.png`;
+  a.download = `${sys ? sys.id + '_' : ''}${{'lv-canvas': 'water_levels', 'pr-canvas': 'precipitation', 'cmp-canvas': 'water_level_vs_precipitation', 'k-canvas': 'precipitation_period', 'dm-canvas': 'drought_monitor', 'pump-canvas': 'pumping', 'sum-lv-canvas': 'water_level_change_by_well_depth', 'sum-rate-canvas': 'water_level_rate_between_periods', 'sum-pump-canvas': 'metered_pumping_by_year'}[id] || id}.png`;
   document.body.appendChild(a); a.click(); a.remove();
 }
 // normal scores (Blom): ranks to standard normal quantiles, as in the drought tool's SGI and SPI
@@ -1261,6 +1498,7 @@ function pumpCsv(sys){
 const DEC_KEYS = {matches: 'swsMatch', intakes: 'swsIntake', triggers: 'swsTrig'};
 function mergeDecisions(d, overwrite){
   let n = 0;
+  if(d.trigger_defaults && typeof d.trigger_defaults === 'object' && (overwrite || !store.get('swsTrigBase', null))){ setTrigBase(d.trigger_defaults); n++; }
   if(Array.isArray(d.candidates)){ const c = cands(); d.candidates.forEach(id => { if(S.byId.has(id) && !c.has(id)){ c.add(id); n++; } }); store.set('swsCand', [...c]); }
   for(const [k, key] of Object.entries(DEC_KEYS)){ const v = d[k]; if(!v || typeof v !== 'object') continue; const cur = store.get(key, {});
     Object.keys(v).forEach(x => { if((overwrite || !(x in cur)) && JSON.stringify(cur[x]) !== JSON.stringify(v[x])){ cur[x] = v[x]; n++; } }); store.set(key, cur); }
@@ -1273,7 +1511,7 @@ function saveDecisions(){
     + '   visitor\'s page then takes these in once. Change the ?v= after project-decisions.js in index.html when you replace it. */\n'
     + '(window.SWS_DATA = window.SWS_DATA || {})["decisions"] = ' + JSON.stringify(d, null, 1) + ';\n';
   const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([js], {type: 'text/javascript'})); a.download = 'project-decisions.js'; document.body.appendChild(a); a.click(); setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 500);
-  toast(`Saved ${d.candidates.length} candidates, ${Object.keys(d.matches).length} matches, ${Object.keys(d.intakes).length} intake depths, ${Object.keys(d.triggers).length} systems' triggers`);
+  toast(`Saved ${d.candidates.length} candidates, ${Object.keys(d.matches).length} matches, ${Object.keys(d.intakes).length} intake depths, ${Object.keys(d.triggers).length} systems' triggers${d.trigger_defaults ? ' and the starting triggers' : ''}`);
 }
 async function loadDecisionsFile(file){
   const txt = await file.text(), m = /=\s*(\{[\s\S]*\})\s*;?\s*$/.exec(txt.trim()), d = JSON.parse(m ? m[1] : txt);
@@ -1354,13 +1592,15 @@ function usdmCsv(){
 // ---- exports and printing ----------------------------------------------------------------------------------------------------
 function listCsv(){
   const rows = [['pws_id', 'system_name', 'candidate', 'system_type', 'mutual_domestic', 'county', 'city', 'population', 'size_class', 'storage_gal', 'supply_wells', 'supply_wells_with_ose_record', 'supply_wells_with_metered_pumping',
-    'pumped_af_last_complete_year', 'pumping_year', 'gallons_per_person_per_day', 'pumping_change_pct_last3_vs_prior3', 'pumping_change_basis', 'pumping_checks', 'flagged_meter_readings', 'monitoring', 'supply_wells_with_water_levels', 'nearest_other_well', 'nearest_other_well_source', 'nearest_other_well_mi', 'nearest_other_well_last_reading',
-    'chart_well', 'water_level_now', 'level_trend_ft_per_yr', 'trend_category', 'drought_monitor', 'drought_monitor_date', 'monitoring_radius_mi', 'measured_in_or_after']];
+    'pumped_af_last_complete_year', 'pumping_year', 'gallons_per_person_per_day', 'pumping_change_pct_last3_vs_prior3', 'pumping_change_basis', 'pumping_checks', 'flagged_meter_readings', 'monitoring', 'supply_wells_with_water_levels', 'nearest_other_well', 'nearest_other_well_source', 'nearest_other_well_mi', 'nearest_other_well_last_reading', 'nearest_other_well_depth_ft', 'supply_well_depths_ft', 'nearby_wells_left_out_different_depth',
+    'chart_well', 'water_level_now', 'level_trend_ft_per_yr', 'trend_category', 'drought_monitor', 'drought_monitor_date', 'monitoring_radius_mi', 'measured_in_or_after', 'nearby_depth_within_pct', 'supply_well_geologic_units', 'nearest_other_well_geologic_unit', 'nearest_other_well_counted_by', 'nearby_wells_left_out_different_unit', 'nearby_wells_not_counted_unknown_depth', 'gpcd_higher_than_pct_of_nm_small_community', 'pumping_change_higher_than_pct_of_nm_small_community']];
   S.rows.forEach(s => { const n = s._nearest ? WL(s._nearest[0]) : null, r = s._ref != null ? WL(s._ref) : null;
     rows.push([s.id, s.name, cands().has(s.id) ? 'yes' : '', TYPE_NAMES[s.type] || s.type, s.mdw ? 'yes' : 'no', s.county, s.city, s.pop, s.size, s.store_gal, s.wells.length, s._nOse, s._nPump,
       s._pumpAf == null ? '' : +s._pumpAf.toFixed(3), s._pumpLast || '', s._gpcd == null ? '' : Math.round(s._gpcd), s._pumpChg == null ? '' : Math.round(s._pumpChg), s._pumpChgWhy, s._pumpFlags.join('; '), s._anoms.length,
-      MON_WORD[s._mon], s.own.map(o => WL(o[0]).name).join('; '), n ? n.name : '', n ? n.source : '', n ? +(s._nearest[1] / 1609.344).toFixed(2) : '', n ? n.last : '',
-      r ? r.name : '', lvlKey(s) || 'not checked yet', s._trend == null ? '' : s._trend, r ? r.cat : '', s._dm == null ? '' : s._dm < 0 ? 'none' : 'D' + s._dm, droughtDate(), S.f.radius, S.f.since]); });
+      MON_WORD[s._mon], s.own.map(o => WL(o[0]).name).join('; '), n ? n.name : '', n ? n.source : '', n ? +(s._nearest[1] / 1609.344).toFixed(2) : '', n ? n.last : '', n && n.depth ? n.depth : '', s._depths.map(v => Math.round(v)).join('; '), s._nearOut,
+      r ? r.name : '', lvlKey(s) || 'not checked yet', s._trend == null ? '' : s._trend, r ? r.cat : '', s._dm == null ? '' : s._dm < 0 ? 'none' : 'D' + s._dm, droughtDate(), S.f.radius, S.f.since, S.f.depthTol || 'any depth',
+      unitTxt([...new Set(s.wells.flatMap(w => unitCodes(w.unit)))]), n ? unitTxt(n.units) : '', s._nearest ? (DEPTH_WORD[s._nearest[2]] || 'any depth') : '', s._nearOutUnit || 0, s._nearUnkIn || 0,
+      ...['gpcd', 'chg'].map(k => { const m = PUMP_MEASURES.find(x => x.k === k), v = m.v(s); return v != null && m.ok(v) ? pctRank(v, refScope()[k]) : ''; })]); });
   downloadCsv('small_water_systems_screening_' + today + '.csv', rows);
 }
 function matchesCsv(){
@@ -1376,29 +1616,427 @@ function levelsCsv(){
   const sys = S.byId.get(S.sel); if(!sys || S.ref == null || !S.series) return;
   const trig = trigOf(sys.id), st = S.status || {}, w = WL(S.ref), BL = baseline(S.series.slice(0, -1), trig.baseFrom, trig.baseTo), cache = new Map();
   const rows = [['# system', sys.id, sys.name], ['# water-level well', w.name, w.source, w.id], ['# status', st.level, 'latest', st.last ? st.last.last : '', st.last ? +st.last.v.toFixed(2) : ''],
-    ['# triggers', `watch > p${trig.pWatch}`, `warning > p${trig.pWarn}`, 'emergency > deepest baseline reading', `water above pump: watch < ${trig.ftWatch} ft, warning < ${trig.ftWarn} ft, emergency < ${trig.ftEmerg} ft`],
+    ['# triggers', `trend over ${trig.trendYears} yr falling faster than: watch ${trig.trWatch ?? '-'} ft/yr, warning ${trig.trWarn ?? '-'} ft/yr, emergency ${trig.trEmerg ?? '-'} ft/yr (Mann-Kendall p <= ${TREND_P})`, `water within % of the depth from the bottom: watch ${trig.btWatch ?? '-'}%, warning ${trig.btWarn ?? '-'}%, emergency ${trig.btEmerg ?? '-'}%`],
+    ['# trend', st.trend ? `${st.trend.slope.toFixed(3)} ft/yr ${st.trend.from}-${st.trend.to}, p = ${st.trend.p.toFixed(4)}` : 'too few readings', LEVEL_WORD[st.trendLevel] || ''],
+    ['# bottom', st.bottom != null ? `${st.bottom} ft, ${st.above.toFixed(1)} ft of water above it, ${st.leftPct.toFixed(1)}% of the depth` : 'not known or not a supply well', st.bottomLevel || ''],
     ['# baseline', trig.baseFrom || 'start', trig.baseTo || 'end', trig.dropPumped ? 'pumped readings left out' : 'all readings', BL.seasonal ? 'by time of year (3-month window)' : 'whole record'],
-    ['year', 'month', 'depth_to_water_ft_monthly_mean', 'readings', 'normal_low_ft', `p${trig.pWatch}_ft`, `p${trig.pWarn}_ft`, 'deepest_baseline_ft']];
-  S.series.forEach(p => { let b = cache.get(p.m); if(!b){ const v = BL.forMonth(p.m); b = v.length >= MIN_BASE ? [pct(v, 1 - trig.pWatch / 100), pct(v, trig.pWatch / 100), pct(v, trig.pWarn / 100), v[v.length - 1]].map(x => +x.toFixed(2)) : ['', '', '', '']; cache.set(p.m, b); }
+    ['year', 'month', 'depth_to_water_ft_monthly_mean', 'readings', 'typical_p25_ft', 'typical_p75_ft']];
+  S.series.forEach(p => { let b = cache.get(p.m); if(!b){ const v = BL.forMonth(p.m); b = v.length >= MIN_BASE ? [pct(v, .25), pct(v, .75)].map(x => +x.toFixed(2)) : ['', '']; cache.set(p.m, b); }
     rows.push([p.y, p.m, +p.v.toFixed(2), p.n, ...b]); });
   downloadCsv(`water_levels_${sys.id}_${String(w.name).replace(/[^\w.-]+/g, '_')}.csv`, rows);
 }
 // printing: charts drawn at the width of a letter page (half width for the side-by-side pair)
+// ---- Summary: the systems listed (statewide by default), grouped, and how their water levels and pumping changed over time ----
+// Water levels over time use data/levels-annual.js (one median per well per calendar year, built by tools/build_levels.py), loaded
+// only when this tab opens. Wells are grouped by their total depth, the best stand-in available for which aquifer they draw on:
+// a shallow domestic well and a 600 ft supply well near each other can behave quite differently, so they are not averaged together.
+const SUM_DEFAULT = {by: 'all', wells: 'near', bounds: '100, 300, 600', from: 2000, to: null, aFrom: null, aTo: null, bFrom: null, bTo: null, unknown: true, pFrom: 2010, pSame: false, pFull: false};
+const SUM_MIN_WELLS = 5;      // a year with fewer wells in a depth group is left out of its line
+const SUM_SPIKE_FT = 65;      // a yearly value that differs from both neighbouring years by more than this per year is left out
+const DEPTH_RAMP = ['#cce3fd', '#b6d5f8', '#9dc8f7', '#84b9f3', '#6aabf1', '#519ced', '#338ced', '#257de0', '#2370cd', '#1b64be', '#1757ac', '#0f4a96', '#0e3d7e'];
+function sumOpt(){
+  const o = Object.assign({}, SUM_DEFAULT, store.get('swsSum', {})), last = new Date().getFullYear() - 1;
+  if(o.to == null) o.to = last; if(o.bTo == null) o.bTo = last; if(o.bFrom == null) o.bFrom = o.bTo - 4;
+  if(o.aTo == null) o.aTo = o.bTo - 10; if(o.aFrom == null) o.aFrom = o.aTo - (o.bTo - o.bFrom);
+  return o;
+}
+function setSumOpt(p){ store.set('swsSum', Object.assign({}, store.get('swsSum', {}), p)); }
+function depthBounds(txt){ return [...new Set(String(txt || '').split(/[\s,;]+/).map(Number).filter(v => v > 0 && isFinite(v)))].sort((a, b) => a - b).slice(0, 4); }
+function depthGroups(b){
+  const g = b.length ? [] : [{k: 0, label: 'All depths'}];
+  if(b.length) for(let k = 0; k <= b.length; k++){ const lo = k ? b[k - 1] : 0, hi = k < b.length ? b[k] : null;
+    g.push({k, lo, hi, label: hi == null ? `${fmt(lo)} ft or deeper` : k ? `${fmt(lo)}–${fmt(hi)} ft deep` : `less than ${fmt(hi)} ft deep`}); }
+  const dark = document.documentElement.dataset.theme === 'dark', n = g.length;
+  // one hue, shallow to deep: light to dark on a light page, dark to light on a dark one (validated as an ordinal ramp)
+  g.forEach((x, j) => { const t = n === 1 ? 1 : j / (n - 1); x.col = DEPTH_RAMP[Math.round(dark ? 10 - t * 10 : 3 + t * 9)]; });
+  g.push({k: 'u', label: 'depth unknown', col: cssv('--muted') || '#8a9285'});
+  return g;
+}
+const depthKey = (d, b) => !(d > 0) ? 'u' : (b.length ? b.filter(x => d >= x).length : 0);
+// a system's typical supply-well depth: the median of its groundwater sources' total depths (OSE record, else NMED)
+function sysDepth(s){ const d = s.wells.filter(w => w.water !== 'SW').map(w => (w._ose && w._ose.depth) || w.depth).filter(v => v > 0); return d.length ? median(d) : null; }
+function sumGroupOf(by, b){
+  const DG = depthGroups(b), h8 = s => s.huc10 ? s.huc10.slice(0, 8) : null;
+  return {
+    all: s => ['all', 'All systems listed'],
+    county: s => s.fips ? [s.fips, countyName(s.fips)] : ['~', 'No county'],
+    huc8: s => h8(s) ? [h8(s), (huc8Names[h8(s)] || 'HUC-8') + ' · ' + h8(s)] : ['~', 'No HUC-8'],
+    office: s => s.office ? [s.office, 'NMED ' + s.office] : ['~', 'No office'],
+    size: s => [String(['very small', 'small', 'medium', 'large', 'very large'].indexOf(s.size) + 10), s.size],
+    type: s => [s.type, TYPE_NAMES[s.type] || s.type],
+    depth: s => { const k = depthKey(sysDepth(s), b), g = DG.find(x => x.k === k); return [k === 'u' ? '~' : String(k), g.label]; }
+  }[by] || (s => ['all', 'All systems listed']);
+}
+const SUM_BY = [['all', 'Everything listed'], ['county', 'County'], ['huc8', 'HUC-8 subbasin'], ['office', 'NMED office'], ['size', 'Size'], ['type', 'Type'], ['depth', 'Supply-well depth']];
+function groupRows(rows, by, b){
+  const key = sumGroupOf(by, b), m = new Map();
+  rows.forEach(s => { const [k, label] = key(s); if(!m.has(k)) m.set(k, {k, label, rows: []}); m.get(k).rows.push(s); });
+  return [...m.values()].sort((x, y) => by === 'size' || by === 'depth' ? (x.k < y.k ? -1 : 1) : (x.k === '~') - (y.k === '~') || y.rows.length - x.rows.length || x.label.localeCompare(y.label));
+}
+// the yearly water levels file, loaded once
+function levelsData(){
+  if(!S.levelsP){
+    S.levelsP = new Promise((res, rej) => {
+      const have = (window.SWS_DATA || {}).levels; if(have) return res(have);
+      const meta = document.querySelector('meta[name="sws-levels"]'), sc = document.createElement('script');
+      sc.src = meta ? meta.content : 'data/levels-annual.js';
+      sc.onload = () => { const L = (window.SWS_DATA || {}).levels; L ? res(L) : rej(new Error('data/levels-annual.js is empty')); };
+      sc.onerror = () => rej(new Error('data/levels-annual.js is missing: run python tools/build_levels.py'));
+      document.head.appendChild(sc);
+    }).then(L => { if(L.wl_gen !== D.gen || L.wl_n !== S.wl.length) throw new Error(`data/levels-annual.js was built for another water-systems.js (${L.wl_gen || '?'} against ${D.gen}): run python tools/build_levels.py`); return L; });
+    S.levelsP.catch(() => { S.levelsP = null; });
+  }
+  return S.levelsP;
+}
+// the wells behind the water-level summary: the supply wells of the systems listed, and (if chosen) the nearby wells within the
+// monitoring distance; each once, with the systems it belongs to
+function sumWells(rows, o){
+  const radM = S.f.radius * 1609.344, m = new Map(), add = (i, own, depth, s) => { let e = m.get(i);
+    if(!e){ e = {i, own: false, depth: S.wl[i][5] > 0 ? S.wl[i][5] : null, sys: []}; m.set(i, e); }
+    if(own) e.own = true; if(!e.depth && depth > 0) e.depth = depth; if(!e.sys.includes(s.name)) e.sys.push(s.name); };
+  rows.forEach(s => {
+    s.own.forEach(x => { const w = s.wells[x[3]]; add(x[0], true, w && ((w._ose && w._ose.depth) || w.depth), s); });
+    if(o.wells === 'near') s._near.forEach(x => { if(x[1] <= radM) add(x[0], false, null, s); });
+  });
+  return [...m.values()];
+}
+// one well's yearly values in [from, to], without spikes (a value far from both neighbouring years)
+function wellYears(L, i, from, to){
+  const w = L.wells[i], out = new Map(); if(!w) return out;
+  const y0 = w[0], val = y => (y >= y0 && y - y0 + 1 < w.length) ? w[y - y0 + 1] : null;
+  for(let y = Math.max(from, y0); y <= Math.min(to, y0 + w.length - 2); y++){
+    const v = val(y); if(v == null) continue;
+    let p = null, q = null; for(let k = y - 1; k >= y0 && k >= y - 5; k--){ const x = val(k); if(x != null){ p = [k, x]; break; } }
+    for(let k = y + 1; k <= y + 5; k++){ const x = val(k); if(x != null){ q = [k, x]; break; } }
+    const far = n => n && Math.abs(v - n[1]) / Math.abs(y - n[0]) > SUM_SPIKE_FT;
+    if((p || q) && (!p || far(p)) && (!q || far(q))) continue;
+    out.set(y, v);
+  }
+  return out;
+}
+// The composite for a group of wells: a two-way robust fit, depth(well, year) = a(well) + b(year), by median polish (the "matched
+// wells" method of the Drought vs Groundwater Level Dashboard). a is each well's own typical depth, so deep and shallow wells, and
+// wells measured in different years, are put on one footing; b is the change common to the group. Only wells and years tied to the
+// best-measured year through shared wells are used. Returns b relative to the first year shown, with the wells behind each year.
+function composite(series, from, to){
+  const W = series.filter(m => m.size >= 2); if(W.length < SUM_MIN_WELLS) return null;
+  const nY = to - from + 1, cnt = new Array(nY).fill(0); W.forEach(m => m.forEach((v, y) => cnt[y - from]++));
+  const par = Array.from({length: nY}, (_, i) => i), find = i => par[i] === i ? i : (par[i] = find(par[i]));
+  W.forEach(m => { const ys = [...m.keys()]; ys.forEach(y => { par[find(y - from)] = find(ys[0] - from); }); });
+  const best = cnt.indexOf(Math.max(...cnt)), root = find(best), use = W.filter(m => find(m.keys().next().value - from) === root);
+  const a = use.map(m => median([...m.values()])), b = new Array(nY).fill(0);
+  for(let it = 0; it < 60; it++){
+    let moved = 0; const col = Array.from({length: nY}, () => []);
+    use.forEach((m, j) => m.forEach((v, y) => col[y - from].push(v - a[j])));
+    col.forEach((c, k) => { if(c.length){ const nb = median(c); moved = Math.max(moved, Math.abs(nb - b[k])); b[k] = nb; } });
+    use.forEach((m, j) => { const r = []; m.forEach((v, y) => r.push(v - b[y - from])); const na = median(r); moved = Math.max(moved, Math.abs(na - a[j])); a[j] = na; });
+    if(moved < 0.002) break;
+  }
+  const n = new Array(nY).fill(0); use.forEach(m => m.forEach((v, y) => n[y - from]++));
+  const pts = []; for(let k = 0; k < nY; k++) if(n[k] >= SUM_MIN_WELLS) pts.push({y: from + k, v: b[k], n: n[k]});
+  if(pts.length < 2) return null;
+  const b0 = pts[0].v; pts.forEach(p => { p.v = +(p.v - b0).toFixed(2); });
+  return {pts, wells: use.length};
+}
+// each well's change between two periods: the median of its yearly values in each, and the rate between the middles of the years used
+function periodChange(L, wells, o){
+  return wells.map(e => {
+    const A = wellYears(L, e.i, o.aFrom, o.aTo), B = wellYears(L, e.i, o.bFrom, o.bTo); if(!A.size || !B.size) return null;
+    const tA = [...A.keys()].reduce((t, y) => t + y, 0) / A.size, tB = [...B.keys()].reduce((t, y) => t + y, 0) / B.size;
+    const a = median([...A.values()]), b = median([...B.values()]);
+    return Object.assign({}, e, {a, b, chg: b - a, rate: (b - a) / (tB - tA), nA: A.size, nB: B.size});
+  }).filter(Boolean);
+}
+// metered pumping in a set of years, on the meters that reported in every one of them (so meters added or dropped don't read as a change)
+function pumpIn(sys, years){
+  if(years.some(y => y === S.partialYr || sys._pumpOdd.has(y))) return null;
+  const pods = sys.wells.map(w => w._ose).filter(o => o && o.pump).map(o => new Map(pumpRows(o).map(r => [r.y, r.cln != null ? r.cln : r.rep])))
+    .filter(m => years.every(y => m.get(y) != null));
+  if(!pods.length) return null;
+  return years.map(y => pods.reduce((t, m) => t + m.get(y), 0));
+}
+const yrRange = (a, b) => Array.from({length: Math.max(0, b - a + 1)}, (_, i) => a + i);
+const pctTxt = (n, d) => d ? Math.round(100 * n / d) + '%' : '–';
+
+function renderSummary(){
+  const el = $('pane-summary'); if(!el || el.hidden) return;
+  S.sumRowsKey = sumRowsKey();
+  const rows = S.rows, o = sumOpt(), b = depthBounds(o.bounds), cy = new Date().getFullYear();
+  ['sum-lv-canvas', 'sum-rate-canvas', 'sum-pump-canvas'].forEach(id => { const c = Chart.getChart(id); if(c) c.destroy(); });
+  const a = S.f.area, scope = `${esc({small: 'Small community systems', all: 'All public water systems', tm: 'Thornburg Monitoring'}[S.f.kind])} · ${a ? esc(areaName(a)) : 'all of New Mexico'}${filtCount() ? ` · ${filtCount()} filter${filtCount() === 1 ? '' : 's'}` : ''}`;
+  if(!rows.length){ el.innerHTML = `<div class="empty"><b>No systems are listed.</b> ${scope}. Change the area or filters in the left panel.</div>`; return; }
+  const yrIn = (id, v, t) => `<input type="number" class="yr" id="${id}" min="1900" max="${cy}" step="1" value="${v}" title="${t}" aria-label="${t}">`;
+  el.innerHTML = `
+  <div class="find">Summarizing the <b>${rows.length.toLocaleString()}</b> system${rows.length === 1 ? '' : 's'} listed (${scope}). The left panel chooses them; <b>Reset area &amp; filters</b> there goes back to all of New Mexico.</div>
+  <div class="card" id="sum-now">
+    <h3>The systems now<span class="spacer"></span><button class="btn mini noprint" id="sum-now-csv">Table (CSV)</button></h3>
+    <div class="tools noprint"><label>Group by <select id="sum-by">${SUM_BY.map(([k, t]) => `<option value="${k}" ${o.by === k ? 'selected' : ''}>${t}</option>`).join('')}</select></label><span class="spacer"></span><span id="sum-lvl-note" class="hint"></span></div>
+    <div class="scroll-x" tabindex="0" role="region" aria-label="Table, scrolls sideways" id="sum-now-t"></div>
+    <details class="how noprint"><summary>How to read this</summary>
+      <ul><li><b>Monitoring</b> and <b>Level now</b> are as in the Systems list (Level now is worked out live, a few systems at a time, so its counts fill in).</li>
+      <li><b>In drought</b>: systems in D1 (moderate drought) or worse on this week's Drought Monitor.</li>
+      <li><b>Metered</b>: systems with metered pumping on any matched OSE record; <b>latest AF</b> adds each one's latest complete year (so the years can differ); ⚠ under it counts the systems with a pumping check to look at.</li>
+      <li><b>Supply-well depth</b> groups systems by the median total depth of their groundwater sources (OSE record, else NMED), with the depth groups set below.</li></ul>
+    </details>
+  </div>
+  <div class="card" id="sum-lv">
+    <h3>Water levels over time, by well depth<span class="spacer"></span><span class="noprint"><button class="btn mini" data-png="sum-lv-canvas" title="Save the chart">PNG</button> <button class="btn mini" id="sum-lv-csv">Yearly figures (CSV)</button></span></h3>
+    <div class="tools noprint">
+      <label>Wells <select id="sum-wells"><option value="own" ${o.wells === 'own' ? 'selected' : ''}>supply wells only</option><option value="near" ${o.wells === 'near' ? 'selected' : ''}>supply and nearby wells (within ${S.f.radius} mi)</option></select></label>
+      <label title="Total well depths (ft) that split the groups, up to four; leave blank for one group">Depth groups at <input type="text" id="sum-bounds" class="bounds" value="${esc(o.bounds)}"> ft</label>
+      <label>From ${yrIn('sum-from', o.from, 'First year')}</label><label>to ${yrIn('sum-to', o.to, 'Last year')}</label>
+      <label><input type="checkbox" id="sum-unknown" ${o.unknown ? 'checked' : ''}> wells of unknown depth</label>
+    </div>
+    <div class="find" id="sum-lv-find">Loading the yearly water levels…</div>
+    <div class="chartbox"><canvas id="sum-lv-canvas" role="img" aria-label="Water-level change over time by well-depth group"></canvas></div>
+    <details class="how noprint"><summary>How to read this, how it's made, and its limits</summary>
+      <ul><li>Each line is the change in depth to water common to the wells in one depth group, in feet since the first year shown; <b>down means the water is deeper</b> (falling). The grey dashed line is all the wells together.</li>
+      <li><b>Why group by depth:</b> total depth is the best available stand-in for the aquifer a well draws on. Shallow wells (often domestic, in alluvium or perched water) and deep supply wells near each other can move quite differently, so they are not averaged together.</li>
+      <li><b>How:</b> one value per well per calendar year (the median of its readings, without readings qualified as pumping or affected and without readings more than 25 ft below its usual winter level). Each group is fitted as <i>depth(well, year) = well's own level + year's change</i> by median polish, the "matched wells" method of the Drought vs Groundwater Level Dashboard: each well's own level cancels out, so wells measured in different years and at different depths can be combined, and no single well can pull the line far. A yearly value differing from both neighbouring years by more than ${SUM_SPIKE_FT} ft a year is left out. Only wells with two or more years in the period, and years with at least ${SUM_MIN_WELLS} wells, are used; hover for the number of wells behind each year (hollow points: fewer than 10).</li>
+      <li><b>Limits:</b> the wells measured change from year to year, and yearly values depend on the season they were taken in. The line is the typical change, not any one system's. Depth is from the water-level well's record, else the supply well's OSE or NMED record.</li>
+      <li>The yearly values are stored with the tool (<code>data/levels-annual.js</code>), built ${esc(((window.SWS_DATA || {}).levels || {}).gen || 'with the data')}; the system pages read the latest readings live.</li></ul>
+    </details>
+  </div>
+  <div class="card" id="sum-cmp">
+    <h3>Compare two periods<span class="spacer"></span><span class="noprint"><button class="btn mini" data-png="sum-rate-canvas" title="Save the chart">PNG</button> <button class="btn mini" id="sum-cmp-csv">Each well (CSV)</button> <button class="btn mini" id="sum-pcmp-csv">Each system's pumping (CSV)</button></span></h3>
+    <div class="tools noprint"><label>Earlier ${yrIn('sum-af', o.aFrom, 'Earlier period, first year')}–${yrIn('sum-at', o.aTo, 'Earlier period, last year')}</label><label>Later ${yrIn('sum-bf', o.bFrom, 'Later period, first year')}–${yrIn('sum-bt', o.bTo, 'Later period, last year')}</label></div>
+    <div class="subh">Water levels: each well's change between the periods, by well depth</div>
+    <div class="scroll-x" tabindex="0" role="region" aria-label="Table, scrolls sideways" id="sum-cmp-t"><p class="hint">Loading…</p></div>
+    <div class="chartbox short"><canvas id="sum-rate-canvas" role="img" aria-label="Each well's rate of change between the periods, by depth group"></canvas></div>
+    <div class="subh">Metered pumping: the same periods</div>
+    <div class="tools noprint"><label title="Compare only the systems whose every meter reported in every year of both periods (stricter, but leaves many systems out)"><input type="checkbox" id="sum-pfull" ${o.pFull ? 'checked' : ''}> only complete records</label></div>
+    <div class="scroll-x" tabindex="0" role="region" aria-label="Table, scrolls sideways" id="sum-pcmp-t"></div>
+    <details class="how noprint"><summary>How to read this, how it's made, and its limits</summary>
+      <ul><li>For each well with a yearly value in both periods: the median in each, the change (ft, + = deeper) and the rate between the middles of the years used (ft/yr). The bands use the trigger rates (falling faster than ${trigBase().trWatch} ft/yr worth watching, faster than ${trigBase().trEmerg} ft/yr an emergency); this is a comparison of the periods, not each well's status, which has its own Mann-Kendall test on its System page.</li>
+      <li>In the chart each dot is a well (spread sideways only to be seen); <b>down is falling</b>; rates beyond ±10 ft/yr are drawn at the edge as triangles.</li>
+      <li>Pumping counts a system only when its meters reported in every year of both periods (only those meters count, as for the pumping change in the list), and no year in them is unusual or partial; it is the mean yearly total in each period. The grouping is the one chosen for <i>The systems now</i>.</li></ul>
+    </details>
+  </div>
+  <div class="card" id="sum-pstate">
+    <h3>Pumping compared with the state<span class="spacer"></span><button class="btn mini noprint" id="sum-pstate-csv">Table (CSV)</button></h3>
+    <div class="scroll-x" tabindex="0" role="region" aria-label="Table, scrolls sideways" id="sum-pstate-t"></div>
+    <details class="how noprint"><summary>How to read this</summary>
+      <ul><li>The metered systems listed, grouped as in <i>The systems now</i>, against all metered small and very small community systems in New Mexico (the last row, whatever is chosen in the left panel). Each cell is the median, with the middle half of the systems and how many have the figure below it.</li>
+      <li><b>Gallons per person per day:</b> the latest complete metered year over NMED's population. <b>Change:</b> the latest three years against the three before, as in the list. <b>Latest year:</b> acre-feet; it grows with the system's size.</li>
+      <li>Only figures over ${fmt(PUMP_CHECK.highGpcd)} gallons per person per day are left out; low ones stay in. Each system's Pumping tab shows where it falls.</li></ul>
+    </details>
+  </div>
+  <div class="card" id="sum-pump">
+    <h3>Metered pumping by year<span class="spacer"></span><span class="noprint"><button class="btn mini" data-png="sum-pump-canvas" title="Save the chart">PNG</button> <button class="btn mini" id="sum-pump-csv">Yearly figures (CSV)</button></span></h3>
+    <div class="tools noprint"><label>From ${yrIn('sum-pf', o.pFrom, 'First OSE year')}</label><label title="Count only the systems with a figure in every year shown, so the total is not changed by systems starting or stopping reporting"><input type="checkbox" id="sum-psame" ${o.pSame ? 'checked' : ''}> only systems reporting every year</label></div>
+    <div class="find" id="sum-pump-find"></div>
+    <div class="chartbox short"><canvas id="sum-pump-canvas" role="img" aria-label="Metered pumping by year"></canvas></div>
+    <details class="how noprint"><summary>How to read this</summary>
+      <ul><li>Cleaned diversion-meter totals (acre-feet, OSE accounting years) of the systems listed, stacked by the grouping chosen for <i>The systems now</i> when it has eight groups or fewer. Hover for the number of systems reporting each year.</li>
+      <li>A total can rise only because more systems or meters started reporting; <b>only systems reporting every year</b> keeps the same systems throughout. Only matched OSE records count, so most systems pump more than shown.</li></ul>
+    </details>
+  </div>`;
+  renderSumNow(); renderSumPump(); renderSumPumpCmp(); renderSumPState();
+  $('sum-pstate-csv').addEventListener('click', () => downloadCsv('pumping_compared_with_state_' + today + '.csv', S.sumPStateCsv || []));
+  const lvl = () => levelsData().then(L => { if($('pane-summary').hidden) return; renderSumLevels(L); }, err => {
+    const msg = `<b>No yearly water levels:</b> ${esc(err.message || err)}`; if($('sum-lv-find')) $('sum-lv-find').innerHTML = msg; if($('sum-cmp-t')) $('sum-cmp-t').innerHTML = '<p class="hint">' + msg + '</p>'; });
+  lvl();
+  // controls
+  const num = (id, k, min) => $(id).addEventListener('change', e => { const v = Math.round(+e.target.value); if(!(v >= (min || 1900) && v <= cy)){ e.target.value = sumOpt()[k]; toast('Enter a year from ' + (min || 1900) + ' to ' + cy); return; } setSumOpt({[k]: v}); renderSummary(); });
+  $('sum-by').addEventListener('change', e => { setSumOpt({by: e.target.value}); renderSumNow(); renderSumPump(); renderSumPumpCmp(); renderSumPState(); });
+  $('sum-wells').addEventListener('change', e => { setSumOpt({wells: e.target.value}); renderSummary(); });
+  $('sum-bounds').addEventListener('change', e => { const v = depthBounds(e.target.value).join(', '); setSumOpt({bounds: v}); renderSummary(); });
+  $('sum-unknown').addEventListener('change', e => { setSumOpt({unknown: e.target.checked}); renderSummary(); });
+  $('sum-psame').addEventListener('change', e => { setSumOpt({pSame: e.target.checked}); renderSumPump(); });
+  $('sum-pfull').addEventListener('change', e => { setSumOpt({pFull: e.target.checked}); renderSumPumpCmp(); });
+  num('sum-from', 'from'); num('sum-to', 'to'); num('sum-af', 'aFrom'); num('sum-at', 'aTo'); num('sum-bf', 'bFrom'); num('sum-bt', 'bTo'); num('sum-pf', 'pFrom');
+  el.querySelectorAll('[data-png]').forEach(x => x.addEventListener('click', () => savePng(x.dataset.png, null)));
+  $('sum-now-csv').addEventListener('click', () => downloadCsv('systems_summary_' + today + '.csv', S.sumNowCsv || []));
+  $('sum-lv-csv').addEventListener('click', () => downloadCsv('water_level_change_by_depth_' + today + '.csv', S.sumLvCsv || []));
+  $('sum-cmp-csv').addEventListener('click', () => downloadCsv('water_level_period_change_' + today + '.csv', S.sumCmpCsv || []));
+  $('sum-pcmp-csv').addEventListener('click', () => downloadCsv('pumping_period_change_' + today + '.csv', S.sumPCmpCsv || []));
+  $('sum-pump-csv').addEventListener('click', () => downloadCsv('metered_pumping_by_year_' + today + '.csv', S.sumPumpCsv || []));
+}
+function filtCount(){ const f = S.f; return [f.mdw, f.size, f.type, f.office, f.pump, f.cand, (f.q || '').trim(), f.monOff.length, f.dmOff.length, f.lvlOff.length].filter(Boolean).length; }
+
+// card 1: the systems now, by group (re-drawn as Level now fills in)
+function renderSumNow(){
+  const box = $('sum-now-t'); if(!box) return;
+  const o = sumOpt(), b = depthBounds(o.bounds), G = groupRows(S.rows, o.by, b);
+  const lv = s => { const r = S.lvl.get(s.id); return !r || r.level === 'pending' ? 'pend' : lvlKey(s); };
+  const fig = rs => { const c = {n: rs.length, pop: 0, own: 0, near: 0, gap: 0, emergency: 0, warning: 0, watch: 0, notsig: 0, normal: 0, old: 0, nostatus: 0, pend: 0, dm: 0, dmKnown: 0, met: 0, af: 0, flag: 0};
+    rs.forEach(s => { c.pop += s.pop; c[s._mon]++; c[lv(s)]++; if(s._dm != null){ c.dmKnown++; if(s._dm >= 1) c.dm++; } if(s._pumpYrs.size){ c.met++; c.af += s._pumpAf || 0; if(s._pumpFlags.length) c.flag++; } }); return c; };
+  const rowsF = G.map(g => Object.assign({label: g.label}, fig(g.rows))), tot = Object.assign({label: 'All'}, fig(S.rows));
+  const chip = (k, v) => v ? `<span class="lv ${k}" title="${LEVEL_WORD[k]}">${v}</span>` : '';
+  const tr = (r, cls) => `<tr class="${cls || ''}"><td class="nm">${esc(r.label)}</td><td>${fmt(r.n)}<small class="blk">${fmt(r.pop)} people</small></td>
+    <td>${fmt(r.own)}</td><td>${fmt(r.near)}</td><td>${fmt(r.gap)}</td>
+    <td class="lvls" title="${esc(`emergency ${r.emergency}, warning ${r.warning}, watch ${r.watch}, not significant ${r.notsig}, normal ${r.normal}, old (latest reading more than two years ago) ${r.old}, no status (no chart well or too few readings) ${r.nostatus}` + (r.pend ? `, not checked yet ${r.pend}` : ''))}">${chip('emergency', r.emergency)}${chip('warning', r.warning)}${chip('watch', r.watch)}${chip('notsig', r.notsig)}${chip('normal', r.normal)}${r.old ? `<span class="lv old">old ${r.old}</span>` : ''}${!r.emergency && !r.warning && !r.watch && !r.notsig && !r.normal && !r.old ? '<small>–</small>' : ''}</td>
+    <td>${r.dmKnown ? fmt(r.dm) : '–'}</td><td>${fmt(r.met)}${r.flag ? `<small class="blk"><span class="pflag" title="systems with a pumping check to look at">⚠ ${r.flag}</span></small>` : ''}</td><td>${r.met ? fmt(r.af, r.af < 100 ? 1 : 0) : '–'}</td></tr>`;
+  box.innerHTML = `<table class="sumt"><thead><tr><th rowspan="2">${esc((SUM_BY.find(x => x[0] === o.by) || [])[1] || '')}</th><th rowspan="2">Systems</th><th colspan="3" class="grp">Monitoring</th><th rowspan="2">Level now</th><th rowspan="2" title="Systems in D1 (moderate drought) or worse on this week's Drought Monitor">D1+ now</th><th colspan="2" class="grp">Pumping</th></tr>
+    <tr><th title="A supply well measured in or after the chosen year">supply</th><th title="Only a nearby well measured in or after the chosen year">nearby</th><th>none</th><th title="Systems with metered pumping (⚠ with a pumping check to look at)">metered</th><th title="Sum of each system's latest complete metered year">latest AF</th></tr></thead>
+    <tbody>${rowsF.map(r => tr(r)).join('')}${G.length > 1 ? tr(tot, 'tot') : ''}</tbody></table>`;
+  const pend = tot.pend; $('sum-lvl-note').textContent = pend ? `Level now: ${tot.n - pend} of ${tot.n} checked…` : `Level now: ${tot.nostatus} with no status (hover a cell for every count)`;
+  S.sumNowCsv = [['group', 'systems', 'people', 'monitoring_supply_well', 'monitoring_nearby_only', 'monitoring_none', 'level_emergency', 'level_warning', 'level_watch', 'level_not_significant', 'level_normal', 'level_old', 'level_no_status', 'level_not_checked_yet', 'in_drought_D1_plus', 'metered_systems', 'latest_metered_af', 'pumping_checks'],
+    ...[...rowsF, ...(G.length > 1 ? [tot] : [])].map(r => [r.label, r.n, r.pop, r.own, r.near, r.gap, r.emergency, r.warning, r.watch, r.notsig, r.normal, r.old, r.nostatus, r.pend, r.dmKnown ? r.dm : '', r.met, +r.af.toFixed(2), r.flag])];
+}
+
+// card 2 and 3: water levels by depth group (cached: the fit takes a moment for thousands of wells)
+function renderSumLevels(L){
+  const o = sumOpt(), b = depthBounds(o.bounds), groups = depthGroups(b).filter(g => g.k !== 'u' || o.unknown);
+  const key = JSON.stringify([o.wells, o.bounds, o.from, o.to, o.unknown, S.f.radius, document.documentElement.dataset.theme, S.rows.map(s => s.id).join()]);
+  if(!S.sumLv || S.sumLv.key !== key){
+    const wells = sumWells(S.rows, o).map(e => Object.assign(e, {g: depthKey(e.depth, b)}));
+    const res = groups.map(g => { const ws = wells.filter(e => e.g === g.k); return Object.assign({}, g, {wells: ws.length, fit: composite(ws.map(e => wellYears(L, e.i, o.from, o.to)), o.from, o.to)}); });
+    const use = wells.filter(e => groups.some(g => g.k === e.g)), all = groups.length > 1 ? composite(use.map(e => wellYears(L, e.i, o.from, o.to)), o.from, o.to) : null;
+    S.sumLv = {key, wells, res, all};
+  }
+  const {wells, res, all} = S.sumLv, muted = cssv('--muted'), ink = cssv('--ink-2');
+  const shown = res.filter(r => r.fit), withData = wells.filter(e => L.wells[e.i]).length;
+  $('sum-lv-find').innerHTML = !shown.length ? `<b>Too few wells</b> with yearly water levels in ${o.from}–${o.to} for a line (${withData} of ${wells.length} wells have any; a line needs ${SUM_MIN_WELLS} or more measured in the same years). Widen the area, add nearby wells or change the years.`
+    : `<b>${fmt(shown.reduce((t, r) => t + r.fit.wells, 0))}</b> of ${fmt(wells.length)} wells used (${o.wells === 'own' ? 'supply wells' : 'supply and nearby wells'} of the systems listed). Change since the first year with ${SUM_MIN_WELLS}+ wells, ${o.to}: ` +
+      shown.map(r => { const p = r.fit.pts, last = p[p.length - 1]; return `<span class="sw" style="background:${r.col}"></span>${esc(r.label)} <b>${last.v > 0 ? last.v.toFixed(1) + ' ft deeper' : last.v < 0 ? (-last.v).toFixed(1) + ' ft shallower' : 'no change'}</b> since ${p[0].y} (${r.fit.wells} wells)`; }).join(' · ');
+  const ds = shown.map(r => ({label: `${r.label} (${r.fit.wells} wells)`, data: r.fit.pts.map(p => ({x: p.y, y: p.v, n: p.n})), borderColor: r.col, backgroundColor: r.col, borderWidth: 2, tension: 0,
+    pointRadius: 4, pointHoverRadius: 6, pointBackgroundColor: r.fit.pts.map(p => p.n < 10 ? cssv('--surface-1') : r.col), pointBorderColor: r.col}));
+  if(all && shown.length > 1) ds.push({label: `All wells (${all.wells})`, data: all.pts.map(p => ({x: p.y, y: p.v, n: p.n})), borderColor: ink, backgroundColor: ink, borderDash: [5, 4], borderWidth: 1.5, pointRadius: 0, pointHoverRadius: 4});
+  if(ds.length) new Chart($('sum-lv-canvas').getContext('2d'), {type: 'line', data: {datasets: ds}, options: {responsive: true, maintainAspectRatio: false, animation: false, interaction: {mode: 'nearest', axis: 'x', intersect: false},
+    plugins: {legend: {labels: {color: ink, boxWidth: 12}}, tooltip: {callbacks: {title: it => String(it[0].raw.x), label: c => `${c.dataset.label.replace(/ \(\d+ wells\)$/, '')}: ${c.raw.y > 0 ? '+' : ''}${c.raw.y.toFixed(1)} ft (${c.raw.n} wells)`}}},
+    scales: {x: {type: 'linear', min: o.from, max: o.to, ticks: {color: muted, precision: 0, callback: v => String(v)}, grid: {display: false}},
+      y: {reverse: true, ticks: {color: muted}, grid: {color: 'rgba(125,136,115,.2)'}, title: {display: true, text: 'Change in depth to water (ft, down = deeper)', color: muted}}}}});
+  S.sumLvCsv = [['depth_group', 'year', 'change_in_depth_to_water_ft', 'wells'], ...shown.flatMap(r => r.fit.pts.map(p => [r.label, p.y, p.v, p.n])), ...(all && shown.length > 1 ? all.pts.map(p => ['all wells', p.y, p.v, p.n]) : [])];
+  renderSumCmp(L);
+}
+function renderSumCmp(L){
+  const o = sumOpt(), b = depthBounds(o.bounds), groups = depthGroups(b).filter(g => g.k !== 'u' || o.unknown), box = $('sum-cmp-t'); if(!box) return;
+  if(!(o.aTo >= o.aFrom && o.bTo >= o.bFrom && o.bFrom > o.aTo)){ box.innerHTML = '<p class="hint">The earlier period has to end before the later one starts.</p>'; return; }
+  const ch = periodChange(L, S.sumLv.wells.filter(e => groups.some(g => g.k === e.g)), o), W = trigBase().trWatch, E = trigBase().trEmerg;
+  const stat = (rs, label, col) => { const r = rs.map(x => x.rate); return {label, col, n: rs.length, chg: median(rs.map(x => x.chg)), rate: median(r), up: r.filter(v => v < 0).length, slow: r.filter(v => v >= 0 && v <= W).length, watch: r.filter(v => v > W && v <= E).length, emerg: r.filter(v => v > E).length}; };
+  const T = groups.map(g => stat(ch.filter(x => x.g === g.k), g.label, g.col)).filter(t => t.n); if(T.length > 1) T.push(stat(ch, 'All', null));
+  const sg = v => !isFinite(v) ? '–' : Math.abs(v) < 0.005 ? '0' : (v > 0 ? '+' : '') + fmt(v, Math.abs(v) < 10 ? 2 : 1);
+  box.innerHTML = !ch.length ? `<p class="hint">No well has a yearly value in both ${o.aFrom}–${o.aTo} and ${o.bFrom}–${o.bTo}.</p>` : `<table class="sumt"><thead><tr><th>Well depth</th><th>Wells</th><th title="Median of each well's change, + = deeper">Median change, ft</th><th title="+ = falling">Median rate, ft/yr</th><th>Rising</th><th>Falling up to ${W} ft/yr</th><th>Falling ${W}–${E} ft/yr</th><th>Falling over ${E} ft/yr</th></tr></thead>
+    <tbody>${T.map(t => `<tr class="${t.col ? '' : 'tot'}"><td class="nm">${t.col ? `<span class="sw" style="background:${t.col}"></span>` : ''}${esc(t.label)}</td><td>${fmt(t.n)}</td><td>${sg(t.chg)}</td><td>${sg(t.rate)}</td><td>${pctTxt(t.up, t.n)}</td><td>${pctTxt(t.slow, t.n)}</td><td>${t.watch ? `<span class="lv watch">${pctTxt(t.watch, t.n)}</span>` : '0%'}</td><td>${t.emerg ? `<span class="lv emergency">${pctTxt(t.emerg, t.n)}</span>` : '0%'}</td></tr>`).join('')}</tbody></table>
+    <p class="hint">Changes are ${o.bFrom}–${o.bTo} against ${o.aFrom}–${o.aTo}; + means the water is deeper.</p>`;
+  // rates by depth group: a strip of dots per group
+  const gs = T.filter(t => t.col), muted = cssv('--muted'), ink = cssv('--ink-2'), R = rng(20261129), CL = 10;
+  if(ch.length){
+    const ds = gs.map((t, j) => { const g = groups.find(x => x.label === t.label), pts = ch.filter(x => x.g === g.k);
+      return {type: 'scatter', label: t.label, data: pts.map(x => ({x: j + (R() - .5) * .55, y: Math.max(-CL, Math.min(CL, x.rate)), r: x})), backgroundColor: hexA(t.col, .75) || t.col, borderColor: cssv('--surface-1'), borderWidth: 1,
+        pointRadius: 4, pointHoverRadius: 6, pointStyle: pts.map(x => Math.abs(x.rate) > CL ? 'triangle' : 'circle')}; });
+    const line = (v, lab, col) => ({type: 'line', label: lab, data: [{x: -.5, y: v}, {x: gs.length - .5, y: v}], borderColor: col, borderDash: [4, 3], borderWidth: 1.5, pointRadius: 0, pointHoverRadius: 0});
+    ds.push(line(W, `watch: falling ${W} ft/yr`, cssv('--watch')), line(E, `emergency: falling ${E} ft/yr`, cssv('--emerg')), line(0, 'no change', muted));
+    new Chart($('sum-rate-canvas').getContext('2d'), {data: {datasets: ds}, options: {responsive: true, maintainAspectRatio: false, animation: false,
+      plugins: {legend: {labels: {color: ink, boxWidth: 10, filter: i => !/^no change/.test(i.text)}}, tooltip: {filter: i => i.raw && i.raw.r, callbacks: {title: () => '', label: c => { const x = c.raw.r, w = WL(x.i);
+        return [`${w.name} (${w.source})${x.depth ? ', ' + fmt(x.depth) + ' ft deep' : ''}`, `${x.rate > 0 ? 'falling ' : 'rising '}${fmt(Math.abs(x.rate), 2)} ft/yr: ${fmt(x.a, 1)} → ${fmt(x.b, 1)} ft`, x.sys.slice(0, 3).join(', ') + (x.sys.length > 3 ? '…' : '')]; }}}},
+      scales: {x: {type: 'linear', min: -.5, max: gs.length - .5, afterBuildTicks: ax => { ax.ticks = gs.map((_, j) => ({value: j})); }, ticks: {color: muted, autoSkip: false, maxRotation: 0, callback: v => { if(!gs[v]) return ''; const t = gs[v].label.replace(/ deep$/, '').replace(/^less than /, '< ').replace(/ ft or deeper$/, '+ ft').replace(/ or deeper$/, '+'); const k = t.lastIndexOf(' '); return k > 0 ? [t.slice(0, k), t.slice(k + 1)] : t; }}, grid: {display: false}},
+        y: {reverse: true, min: -CL, max: CL, ticks: {color: muted, stepSize: 2, callback: v => (v > 0 ? '+' : '') + v}, grid: {color: 'rgba(125,136,115,.2)'}, title: {display: true, text: 'Rate, ft/yr (+ = falling, drawn down)', color: muted}}}}});
+  }
+  S.sumCmpCsv = [['source', 'id', 'name', 'lat', 'lon', 'well_depth_ft', 'depth_group', 'supply_well', 'systems', `median_${o.aFrom}_${o.aTo}_ft`, 'years_in_earlier', `median_${o.bFrom}_${o.bTo}_ft`, 'years_in_later', 'change_ft_plus_deeper', 'rate_ft_per_yr_plus_falling'],
+    ...ch.sort((x, y) => y.rate - x.rate).map(x => { const w = WL(x.i); return [w.source, w.id, w.name, w.lat, w.lon, x.depth || '', (groups.find(g => g.k === x.g) || {}).label, x.own ? 'yes' : 'no', x.sys.join('; '), +x.a.toFixed(2), x.nA, +x.b.toFixed(2), x.nB, +x.chg.toFixed(2), +x.rate.toFixed(3)]; })];
+}
+// pumping in the same two periods, by the systems-now grouping
+function renderSumPumpCmp(){
+  const box = $('sum-pcmp-t'); if(!box) return;
+  const o = sumOpt(), b = depthBounds(o.bounds);
+  if(!(o.aTo >= o.aFrom && o.bTo >= o.bFrom && o.bFrom > o.aTo)){ box.innerHTML = ''; return; }
+  // every metered system listed is accounted for: compared (on every year, or on the years it has), or said why not
+  const A = yrRange(o.aFrom, o.aTo), B = yrRange(o.bFrom, o.bTo), all = S.rows.filter(s => s._pumpYrs.size).map(s => Object.assign({s}, pumpPeriods(s, A, B)));
+  const per = all.filter(p => p.kind === 'both' && p.a > 0 && (!o.pFull || p.full)), met = all.length;
+  const nFull = all.filter(p => p.kind === 'both' && p.a > 0 && p.full).length, nPart = all.filter(p => p.kind === 'both' && p.a > 0 && !p.full).length;
+  const nA = all.filter(p => p.kind === 'onlyA').length, nB = all.filter(p => p.kind === 'onlyB').length, nNone = all.filter(p => p.kind === 'none' || (p.kind === 'both' && !(p.a > 0))).length;
+  const why = `<p class="hint">Of the ${met} metered systems listed: <b>${nFull}</b> reported on every meter in every year of both periods; <b>${nPart}</b> have some years or meters missing and are compared on the years they have (each meter averaged over its years; less certain)${o.pFull ? ', left out here because <i>only complete records</i> is on' : ''}. Not compared: ${nA} with figures only in ${o.aFrom}–${o.aTo}, ${nB} only in ${o.bFrom}–${o.bTo}, ${nNone} with none in either period${S.partialYr && B.includes(S.partialYr) ? ` (${S.partialYr} is still partial and left out)` : ''}. Each system's pumping (CSV) lists all ${met}.</p>`;
+  S.sumPCmpCsv = [['pws_id', 'name', 'county', 'people', 'compared', `mean_af_${o.aFrom}_${o.aTo}`, `mean_af_${o.bFrom}_${o.bTo}`, 'change_pct', 'complete_record', `years_with_figures_${o.aFrom}_${o.aTo}`, `years_with_figures_${o.bFrom}_${o.bTo}`, 'meters_used', 'meters_metered', 'notes'],
+    ...all.map(p => { const ok = p.kind === 'both' && p.a > 0; return [p.s.id, p.s.name, p.s.county, p.s.pop, ok ? 'yes' : p.kind === 'onlyA' ? 'no: figures only in the earlier period' : p.kind === 'onlyB' ? 'no: figures only in the later period' : 'no: no figures in either period',
+      ok ? +p.a.toFixed(3) : '', ok ? +p.b.toFixed(3) : '', ok ? +((p.b / p.a - 1) * 100).toFixed(1) : '', ok ? (p.full ? 'yes' : 'no') : '', ok ? p.yA : '', ok ? p.yB : '', p.meters, p.of, p.why || '']; })];
+  if(!per.length){ box.innerHTML = `<p class="hint">None of the ${met} metered systems listed has figures in both ${o.aFrom}–${o.aTo} and ${o.bFrom}–${o.bTo}.</p>` + why; return; }
+  const key = sumGroupOf(o.by, b), G = new Map(); per.forEach(p => { const [k, label] = key(p.s); if(!G.has(k)) G.set(k, {k, label, rs: []}); G.get(k).rs.push(p); });
+  const st = (label, rs) => { const a = rs.reduce((t, p) => t + p.a, 0), bb = rs.reduce((t, p) => t + p.b, 0), c = rs.filter(p => p.a > 0).map(p => (p.b / p.a - 1) * 100);
+    return {label, n: rs.length, nPart: rs.filter(p => !p.full).length, a, b: bb, chg: a > 0 ? (bb / a - 1) * 100 : NaN, med: median(c), up: c.filter(v => v > 10).length, down: c.filter(v => v < -10).length}; };
+  const T = [...G.values()].sort((x, y) => y.rs.length - x.rs.length).map(g => st(g.label, g.rs)); if(T.length > 1) T.push(st('All', per));
+  const sg = v => !isFinite(v) ? '–' : (v > 0 ? '+' : '') + fmt(v) + '%';
+  box.innerHTML = `<table class="sumt"><thead><tr><th>${esc((SUM_BY.find(x => x[0] === o.by) || [])[1] || '')}</th><th title="Systems compared (of them, with some years or meters missing)">Systems</th><th>Mean AF/yr ${o.aFrom}–${o.aTo}</th><th>Mean AF/yr ${o.bFrom}–${o.bTo}</th><th>Change in total</th><th title="Median of each system's own change">Median system change</th><th>Systems up over 10%</th><th>Down over 10%</th></tr></thead>
+    <tbody>${T.map((t, j) => `<tr class="${j === T.length - 1 && T.length > 1 ? 'tot' : ''}"><td class="nm">${esc(t.label)}</td><td>${t.n}${t.nPart ? `<small class="blk">${t.nPart} partial</small>` : ''}</td><td>${fmt(t.a, t.a < 100 ? 1 : 0)}</td><td>${fmt(t.b, t.b < 100 ? 1 : 0)}</td><td>${sg(t.chg)}</td><td>${sg(t.med)}</td><td>${t.up}</td><td>${t.down}</td></tr>`).join('')}</tbody></table>` + why;
+}
+// the systems listed against the state: median and middle half of each pumping measure, by group
+function renderSumPState(){
+  const box = $('sum-pstate-t'); if(!box) return;
+  const o = sumOpt(), key = sumGroupOf(o.by, depthBounds(o.bounds)), G = new Map();
+  const statOf = rs => { const out = {n: rs.length}; PUMP_MEASURES.forEach(m => { const v = rs.map(m.v).filter(x => x != null && m.ok(x)); out[m.k] = {n: v.length, med: median(v), q1: quant(v, .25), q3: quant(v, .75)}; }); return out; };
+  const met = S.rows.filter(s => s._pumpYrs.size);
+  met.forEach(s => { const [k, label] = key(s); if(!G.has(k)) G.set(k, {label, rs: []}); G.get(k).rs.push(s); });
+  const T = [...G.values()].sort((a, b) => b.rs.length - a.rs.length).map(g => Object.assign({label: g.label}, statOf(g.rs)));
+  if(T.length > 1) T.push(Object.assign({label: 'All systems listed', cls: 'tot'}, statOf(met)));
+  const R = refScope(); T.push(Object.assign({label: 'New Mexico, statewide', cls: 'tot ref'}, R, {n: R.systems}));
+  const cell = (st, m) => st && st.n ? `${m.f(st.med)}<small class="blk">${m.f(st.q1)} to ${m.f(st.q3)} · ${st.n}</small>` : '–';
+  box.innerHTML = `<table class="sumt"><thead><tr><th>${esc((SUM_BY.find(x => x[0] === o.by) || [])[1] || '')}</th><th>Metered systems</th>${PUMP_MEASURES.map(m => `<th title="${esc(m.how)}">${esc(m.k === 'gpcd' ? 'Gallons per person per day' : m.k === 'chg' ? 'Change' : 'Latest year')}</th>`).join('')}</tr></thead>
+    <tbody>${T.map(t => `<tr class="${t.cls || ''}"><td class="nm">${esc(t.label)}</td><td>${fmt(t.n)}</td>${PUMP_MEASURES.map(m => `<td>${cell(t[m.k], m)}</td>`).join('')}</tr>`).join('')}</tbody></table>
+    ${met.length ? '' : '<p class="hint">None of the systems listed has metered pumping.</p>'}`;
+  S.sumPStateCsv = [['group', 'metered_systems', ...PUMP_MEASURES.flatMap(m => [`${m.k}_median`, `${m.k}_25th_percentile`, `${m.k}_75th_percentile`, `${m.k}_systems`])],
+    ...T.map(t => [t.label, t.n, ...PUMP_MEASURES.flatMap(m => { const st = t[m.k]; return st && st.n ? [+st.med.toFixed(2), +st.q1.toFixed(2), +st.q3.toFixed(2), st.n] : ['', '', '', 0]; })])];
+}
+// card 4: metered pumping by year
+function renderSumPump(){
+  const cv = $('sum-pump-canvas'); if(!cv) return; const old = Chart.getChart(cv); if(old) old.destroy();
+  const o = sumOpt(), b = depthBounds(o.bounds), muted = cssv('--muted'), ink = cssv('--ink-2');
+  const met = S.rows.filter(s => s._pumpYrs.size), all = [...new Set(met.flatMap(s => [...s._pumpYrs.keys()]))].filter(y => y !== S.partialYr && y >= o.pFrom).sort((x, y) => x - y);
+  if(!all.length){ $('sum-pump-find').innerHTML = met.length ? `No metered pumping in or after ${o.pFrom}.` : 'None of the systems listed has metered pumping on a matched OSE record.'; S.sumPumpCsv = []; return; }
+  const yrs = yrRange(all[0], all[all.length - 1]);
+  const use = o.pSame ? met.filter(s => yrs.every(y => s._pumpYrs.has(y) && !s._pumpOdd.has(y))) : met;
+  const G = groupRows(use, o.by, b), stack = G.length > 1 && G.length <= 8;
+  const DG = depthGroups(b);   // depth groups keep their shallow-to-deep colours
+  const pal = document.documentElement.dataset.theme === 'dark' ? ['#338ced', '#e76624', '#00a888', '#d28e05', '#e24d8b', '#0aac23', '#9887ef', '#eb6263']
+    : ['#257de0', '#f47230', '#00b894', '#f2a600', '#ee7fac', '#008a17', '#6a4ce2', '#ec4647'];   // fixed categorical order, validated for both themes
+  const n = yrs.map(y => use.filter(s => s._pumpYrs.has(y)).length), tot = yrs.map(y => use.reduce((t, s) => t + (s._pumpYrs.get(y) || 0), 0));
+  const ds = (stack ? G : [{label: 'Metered pumping', rows: use}]).map((g, j) => ({label: g.label, data: yrs.map(y => g.rows.reduce((t, s) => t + (s._pumpYrs.get(y) || 0), 0)), backgroundColor: !stack ? cssv('--accent') : o.by === 'depth' ? ((DG.find(x => x.label === g.label) || {}).col || pal[j]) : pal[j], borderColor: cssv('--surface-1'), borderWidth: stack ? {top: 2} : 0, borderRadius: 2, stack: 'p'}));
+  $('sum-pump-find').innerHTML = use.length ? `<b>${use.length}</b> system${use.length === 1 ? '' : 's'}${o.pSame ? ` reporting in every year ${yrs[0]}–${yrs[yrs.length - 1]}` : ` with metered pumping (${n[n.length - 1]} reporting in ${yrs[yrs.length - 1]})`}; <b>${fmt(tot[tot.length - 1])}</b> AF in ${yrs[yrs.length - 1]}${S.partialYr ? ` (${S.partialYr} is partial and left out)` : ''}.`
+    : `None of the ${met.length} metered systems listed reported in every year ${yrs[0]}–${yrs[yrs.length - 1]}. Choose a later first year.`;
+  if(use.length) new Chart(cv.getContext('2d'), {type: 'bar', data: {labels: yrs.map(String), datasets: ds}, options: {responsive: true, maintainAspectRatio: false, animation: false, interaction: {mode: 'index', intersect: false},
+    plugins: {legend: {display: stack, labels: {color: ink, boxWidth: 10}}, tooltip: {callbacks: {label: c => `${c.dataset.label}: ${fmt(c.parsed.y, c.parsed.y < 100 ? 1 : 0)} AF`, footer: it => `Total ${fmt(tot[it[0].dataIndex])} AF · ${n[it[0].dataIndex]} systems reporting`}}},
+    scales: {x: {stacked: true, ticks: {color: muted}, grid: {display: false}}, y: {stacked: true, beginAtZero: true, ticks: {color: muted}, grid: {color: 'rgba(125,136,115,.2)'}, title: {display: true, text: 'Acre-feet (OSE year)', color: muted}}}}});
+  S.sumPumpCsv = [['ose_year', 'systems_reporting', 'total_af', ...(stack ? G.map(g => g.label + '_af') : [])], ...yrs.map((y, k) => [y, n[k], +tot[k].toFixed(2), ...(stack ? ds.map(d => +d.data[k].toFixed(2)) : [])])];
+}
+let sumT = null;
+const sumRowsKey = () => S.rows.map(s => s.id).join() + '|' + S.f.radius + '|' + S.f.since;
+// after the list changes: the whole summary when the systems listed changed, else only the systems-now table (Level now filling in)
+function scheduleSummary(){ const p = $('pane-summary'); if(!p || p.hidden) return; clearTimeout(sumT);
+  sumT = setTimeout(() => { if(sumRowsKey() === S.sumRowsKey) renderSumNow(); else renderSummary(); }, 150); }
+
 function beforePrint(){ Object.values(Chart.instances).forEach(c => { const id = c.canvas.id, half = id === 'cmp-canvas' || id === 'k-canvas'; try{ c.resize(half ? 340 : 700, id === 'lv-canvas' ? 290 : 210); }catch(e){} }); }
 function afterPrint(){ requestAnimationFrame(resizeCharts); }
 function doPrint(){ beforePrint(); setTimeout(() => window.print(), 80); }
 window.addEventListener('beforeprint', beforePrint); window.addEventListener('afterprint', afterPrint);
 
-function refresh(){ derive(); S.lvl.clear(); S.lvlGen = (S.lvlGen || 0) + 1; renderList(); renderMapSystems(); renderWellsLayer(); if(S.sel) renderDetail(); }
+function refresh(){ derive(); S.lvl.clear(); S.lvlGen = (S.lvlGen || 0) + 1; renderList(); renderMapSystems(); renderWellsLayer(); if(S.sel) renderDetail(); renderPeek(); }
 function applyTheme(t){
   document.documentElement.dataset.theme = t; store.set('swsTheme', t);
-  if(S.map){ setTiles(); renderMapSystems(); renderLayers(); if(S.sel) renderDetail(); }
+  const tc = document.querySelector('meta[name="theme-color"]'); if(tc) tc.content = t === 'dark' ? '#171f16' : '#ffffff';
+  if(S.map){ setTiles(); renderMapSystems(); renderLayers(); if(S.sel) renderDetail(); if(S.tab === 'summary') renderSummary(); }
+}
+
+// ---- notes by touch: the explanations kept in title attributes (hover notes with a mouse) shown in a bubble. A tap on a value or
+// label shows its note; on a button, row or link (where a tap does something), press and hold instead. Tap anywhere to close.
+function setupTips(){
+  const tip = document.createElement('div'); tip.id = 'tip'; tip.setAttribute('role', 'tooltip'); tip.hidden = true; document.body.appendChild(tip);
+  const ACT = 'button, a, input, select, textarea, summary, label, th[data-k], tr[data-id], .leaflet-interactive, [data-png]';
+  const hide = () => { tip.hidden = true; }, noteOf = el => { const t = el && el.closest('[title]'); return t && t.getAttribute('title') ? t : null; };
+  const show = el => {
+    tip.textContent = el.getAttribute('title'); tip.hidden = false;
+    const r = el.getBoundingClientRect(), w = Math.min(320, window.innerWidth - 16); tip.style.maxWidth = w + 'px';
+    const tw = tip.offsetWidth, th = tip.offsetHeight, below = r.bottom + 8 + th < window.innerHeight - 70;
+    tip.style.left = Math.max(8, Math.min(window.innerWidth - tw - 8, r.left + r.width / 2 - tw / 2)) + 'px';
+    tip.style.top = (below ? r.bottom + 8 : Math.max(8, r.top - th - 8)) + 'px';
+  };
+  let timer = null, held = false, x0 = 0, y0 = 0;
+  document.addEventListener('pointerdown', e => { held = false; if(e.pointerType === 'mouse') return; const el = noteOf(e.target); if(!el) return; x0 = e.clientX; y0 = e.clientY;
+    clearTimeout(timer); timer = setTimeout(() => { held = true; show(el); if(navigator.vibrate) try{ navigator.vibrate(10); }catch(err){} }, 480); }, {passive: true});
+  document.addEventListener('pointermove', e => { if(timer && Math.hypot(e.clientX - x0, e.clientY - y0) > 10){ clearTimeout(timer); timer = null; } }, {passive: true});
+  ['pointerup', 'pointercancel'].forEach(k => document.addEventListener(k, () => { clearTimeout(timer); timer = null; }, {passive: true}));
+  // a hold opened the note: swallow the click it ends with, so the button or row doesn't act as well
+  document.addEventListener('click', e => { if(held){ held = false; e.preventDefault(); e.stopPropagation(); return; }
+    if(!tip.hidden){ hide(); if(e.target.closest('#tip')) return; }
+    const el = noteOf(e.target); if(el && !e.target.closest(ACT) && (e.pointerType ? e.pointerType !== 'mouse' : matchMedia('(hover: none)').matches)) show(el); }, true);
+  document.addEventListener('contextmenu', e => { if(held || noteOf(e.target)) e.preventDefault(); });
+  ['scroll', 'resize'].forEach(k => window.addEventListener(k, hide, {passive: true, capture: true}));
+  document.addEventListener('keydown', e => { if(e.key === 'Escape') hide(); });
 }
 
 // ---- start ----------------------------------------------------------------------------------------------------------------------
 // If start-up fails (for example after a browser has kept an older copy of one file, or saved settings an older version wrote),
 // the saved list and layout settings are cleared and the page reloads once; if it fails again the error is shown.
-const SETTINGS_KEYS = ['swsFilt', 'swsSideW', 'swsPanelW', 'swsSideShut', 'swsPanelShut', 'swsSideTab', 'swsTab', 'swsLegendShut', 'swsSort', 'swsSel', 'swsDmArea', 'swsMapH', 'swsMapHidden'];
+const SETTINGS_KEYS = ['swsFilt', 'swsSideW', 'swsPanelW', 'swsSideShut', 'swsPanelShut', 'swsSideTab', 'swsTab', 'swsLegendShut', 'swsSort', 'swsSel', 'swsDmArea', 'swsMapH', 'swsMapHidden', 'swsMView'];
 function init(){
   try{ startUp(); }
   catch(e){
@@ -1420,6 +2058,7 @@ function startUp(){
   document.addEventListener('keydown', e => { if(e.key === 'Escape') $('help-modal').classList.add('hidden'); });
   if(!D || !S.sys.length){ $('panel-head').innerHTML = '<div class="empty"><b>The data file is missing.</b><br>Put <code>data/water-systems.js</code> in this folder; build it with <code>python tools/build_water_systems.py</code>.</div>'; $('pill-data').textContent = 'No data file'; return; }
   $('pill-data').innerHTML = `<b>${S.sys.length.toLocaleString()}</b> public water systems · data ${esc(D.gen)}${D.harvest_through ? ' · meters through ' + D.harvest_through : ''}`;
+  menuNote();
   applyProjectDecisions();
   if(USDM){ const t = document.querySelector('#panel-tabs .dtab[data-pane="drought"]'); if(t) t.textContent = 'Drought'; }   // the history is switched on
   const fromLink = readHash();
@@ -1427,7 +2066,7 @@ function startUp(){
   const syncControls = () => {
     document.querySelectorAll('#kind button').forEach(x => x.classList.toggle('active', x.dataset.k === S.f.kind));
     $('f-mdw').checked = !!S.f.mdw; $('f-size').value = S.f.size; $('f-type').value = S.f.type; $('f-office').value = S.f.office; $('f-pump').value = S.f.pump; $('f-cand').checked = !!S.f.cand;
-    $('f-radius').value = String(S.f.radius); $('f-since').value = String(S.f.since); $('q').value = S.f.q || '';
+    $('f-radius').value = String(S.f.radius); $('f-since').value = String(S.f.since); $('f-dtol').value = String(S.f.depthTol); $('f-unk').checked = !!S.f.unk; $('f-geo').checked = S.f.geo !== false; $('q').value = S.f.q || '';
   };
   const setF = (k, v) => { S.f[k] = v; saveFilters(); redraw(); };
   document.querySelectorAll('#kind button').forEach(b => b.addEventListener('click', () => { S.f.kind = b.dataset.k; syncControls(); saveFilters(); redraw(); }));
@@ -1436,6 +2075,9 @@ function startUp(){
   $('f-cand').addEventListener('change', e => setF('cand', e.target.checked));
   $('f-mdw').addEventListener('change', e => setF('mdw', e.target.checked));
   $('f-radius').addEventListener('change', e => { const v = +e.target.value; if(!(v > 0)){ e.target.value = S.f.radius; return; } S.f.radius = Math.min(5, v); e.target.value = S.f.radius; saveFilters(); refresh(); redraw(); });
+  $('f-dtol').addEventListener('change', e => { const v = Math.round(+e.target.value); if(!(v >= 0 && v <= 100)){ e.target.value = S.f.depthTol; toast('Enter a percentage from 0 (any depth) to 100'); return; } S.f.depthTol = v; e.target.value = v; saveFilters(); refresh(); redraw(); });
+  $('f-unk').addEventListener('change', e => { S.f.unk = e.target.checked; saveFilters(); refresh(); redraw(); });
+  $('f-geo').addEventListener('change', e => { S.f.geo = e.target.checked; saveFilters(); refresh(); redraw(); });
   $('f-since').max = new Date().getFullYear();
   $('f-since').addEventListener('change', e => { const v = Math.round(+e.target.value); if(!(v >= 1900 && v <= new Date().getFullYear())){ e.target.value = S.f.since; toast('Enter a year from 1900 to ' + new Date().getFullYear()); return; } S.f.since = v; saveFilters(); refresh(); redraw(); });
   const facet = (box, attr, key) => $(box).addEventListener('change', e => { const v = e.target.getAttribute(attr); if(v == null) return; const off = new Set(S.f[key]); e.target.checked ? off.delete(v) : off.add(v); setF(key, [...off]); });
@@ -1447,8 +2089,19 @@ function startUp(){
   ['county', 'huc8', 'huc10'].forEach(k => $('a-' + k).addEventListener('change', e => setArea(e.target.value ? {k, v: e.target.value} : null)));
   $('btn-draw').addEventListener('click', startDraw); $('draw-finish').addEventListener('click', finishDraw); $('draw-cancel').addEventListener('click', endDraw);
   $('a-file').addEventListener('change', e => { const f = e.target.files[0]; e.target.value = ''; if(f) loadBoundary(f).then(() => toast('Area: ' + f.name), err => toast('Could not use ' + f.name + ': ' + (err.message || err))); });
-  $('area-now').addEventListener('click', e => { if(e.target.id === 'area-clear') setArea(null); if(e.target.id === 'area-zoom') zoomArea(); });
-  $('side-sum').addEventListener('click', e => { if(e.target.id === 'sum-open') setTab('list'); });
+  $('area-now').addEventListener('click', e => { if(e.target.id === 'area-clear') setArea(null); if(e.target.id === 'area-zoom'){ zoomArea(); mview('map'); } });
+  $('side-sum').addEventListener('click', e => { if(e.target.id === 'sum-open'){ setTab('list'); mview('panel'); } if(e.target.id === 'sum-reset') resetChoices(); });
+  // the two resets: what is chosen (area, search and filters) and what the map shows (layers, basemap, view)
+  const resetChoices = () => {
+    endDraw(); const d = defaultFilters(), moved = S.f.radius !== d.radius || S.f.since !== d.since || S.f.depthTol !== d.depthTol || S.f.unk !== d.unk || S.f.geo !== d.geo;
+    S.f = Object.assign(d, {basemap: S.f.basemap, lay: S.f.lay}); saveFilters(); syncControls(); prepArea(); syncAreaControls(); drawArea(false);
+    if(moved) refresh(); redraw(); toast('Area and filters reset: small community systems in all of New Mexico. The map and your choices are kept.'); };
+  const resetMap = () => {
+    endDraw(); S.f.lay = defaultFilters().lay; S.f.basemap = 'topo'; saveFilters();
+    document.querySelectorAll('input[data-lay]').forEach(i => { i.checked = false; }); $('basemap').value = 'topo'; setTiles(); renderLayers(); renderMapSystems();
+    if(S.f.area && S.areaBounds) zoomArea(); else S.map.setView([34.4, -106.1], 6);
+    toast('Map reset: layers off, topographic basemap' + (S.f.area ? ', zoomed to the area' : ', all of New Mexico')); };
+  $('map-reset').addEventListener('click', resetMap);
   document.addEventListener('keydown', e => { if(e.key === 'Escape' && S.drawing) endDraw(); });
   document.querySelector('#list thead').addEventListener('click', e => { const th = e.target.closest('th'); if(!th) return; const k = th.dataset.k; S.sort = {k, dir: S.sort.k === k ? -S.sort.dir : (k === 'name' ? 1 : -1)}; store.set('swsSort', S.sort); renderList(); });
   const tb = document.querySelector('#list tbody');
@@ -1473,9 +2126,12 @@ function startUp(){
     ['swsSideW', 'swsPanelW', 'swsLegendShut', 'swsSort'].forEach(k => store.set(k, null)); S.sort = {k: 'name', dir: 1};
     $('side').style.width = ''; $('panel').style.width = ''; shut('side', false); shut('panel', false);
     document.querySelectorAll('input[data-lay]').forEach(i => { i.checked = false; }); $('basemap').value = 'topo'; setTiles();
-    prepArea(); syncAreaControls(); drawArea(false); refresh(); renderLayers(); redraw(); toast('Settings reset. Candidates, matches, intake depths and triggers are kept.'); });
+    prepArea(); syncAreaControls(); drawArea(false); refresh(); renderLayers(); redraw(); mview('map'); toast('Settings reset. Candidates, matches, intake depths and triggers are kept.'); });
   syncControls();
-  setupLayout(); buildMap(); derive(); prepArea(); syncAreaControls(); renderList(); renderMapSystems(); renderNoSel();
+  // installable on a phone's home screen: the offline helper keeps the last copy of each file and reading for when the signal drops
+  // (https or localhost only; a page opened from disk works without it)
+  if('serviceWorker' in navigator && (location.protocol === 'https:' || /^(localhost|127\.0\.0\.1)$/.test(location.hostname))) navigator.serviceWorker.register('sw.js').catch(e => console.warn('offline helper', e));
+  setupLayout(); setupTips(); buildMap(); derive(); prepArea(); syncAreaControls(); renderList(); renderMapSystems(); renderNoSel();
   const saved = fromLink && S.byId.has(fromLink.id) ? fromLink.id : (!fromLink ? store.get('swsSel', null) : null);
   drawArea(!(saved && S.byId.has(saved)));
   if(saved && S.byId.has(saved)) select(saved); else setTab('list');
@@ -1483,6 +2139,6 @@ function startUp(){
   window.addEventListener('hashchange', () => { const h = readHash(); if(!h) return; if(h.filters){ syncControls(); prepArea(); syncAreaControls(); drawArea(false); refresh(); redraw(); } if(S.byId.has(h.id) && h.id !== S.sel) select(h.id); });
 }
 // read-only handle for tests
-window.__sws = {get S(){ return S; }, cands, setCand, status, baseline, monthly, markPumped, select, droughtAt, beforePrint, afterPrint};
+window.__sws = {get S(){ return S; }, mview, compact, setupTips, cands, setCand, status, baseline, monthly, markPumped, select, droughtAt, beforePrint, afterPrint};
 init();
 })();

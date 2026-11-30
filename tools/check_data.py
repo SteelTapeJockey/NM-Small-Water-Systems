@@ -31,6 +31,13 @@ def main():
     neg = [(o['pod'], r[0]) for o in recs for r in o['pump'] if len(r) > 2 and r[2] is not None and r[2] < 0]
     if neg: bad.append(f'{len(neg)} negative cleaned pumping totals, for example {neg[:3]}')
     notes.append(f"pumping: {len(recs)} matched records with meter totals, {sum(len(o.get('anom', [])) for o in recs)} flagged meter readings, meters through {D.get('harvest_through')}")
+    lp = os.path.join(ROOT, 'data', 'levels-annual.js')
+    if not os.path.exists(lp): bad.append('data/levels-annual.js is missing: run python tools/build_levels.py')
+    else:
+        L = json.loads(open(lp, encoding='utf-8').read().split('["levels"] = ', 1)[1].rstrip().rstrip(';'))
+        if L.get('wl_gen') != D.get('gen') or L.get('wl_n') != len(D['wl']):
+            bad.append('data/levels-annual.js was built for another data/water-systems.js: run python tools/build_levels.py')
+        else: notes.append(f"yearly water levels: {sum(1 for w in L['wells'] if w)} wells, built {L.get('gen')}")
     mb = os.path.getsize(path) / 1e6
     (bad if mb > MAX_MB else notes).append(f'data file {mb:.1f} MB' + (f' (over the {MAX_MB} MB limit)' if mb > MAX_MB else ''))
     html = open(os.path.join(ROOT, 'index.html'), encoding='utf-8').read()

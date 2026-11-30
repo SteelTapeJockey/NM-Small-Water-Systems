@@ -13,6 +13,8 @@ Reads (live, all public):
   NMBGMR Collaborative Water Level Network  OSE well ID of each network well (links an OSE record to a water-level well by ID)
   NM Unified Water Data API (Weaver)        every water-level well (summary) and its trend; the page fetches readings live
   Esri counties, USGS Watershed Boundary   the county and HUC-10 each system sits in (tools/build_areas.py)
+  NMBGMR, USGS, OSE records                 depths of water-level wells the water-level summary leaves blank (tools/fill_wl_depths.py)
+  NMBGMR, USGS records                      the geologic unit (aquifer) of water-level and supply wells (tools/fill_geology.py)
 Reads (from the meter harvester, run on your own computer because OSE blocks cloud servers):
   annual_diversion_by_pod.csv               metered pumping per POD per OSE accounting year (diversion meters only)
   anomalies.csv, readings.csv, meters.csv   the harvester's meter-reading screening: flagged readings and cleaned totals
@@ -333,6 +335,18 @@ def main():
         build_areas.apply(out)
     except Exception as e:
         print('  counties / HUC-10s failed:', e, file=sys.stderr); problems.append(f'counties and HUC-10s: {e}')
+    # depths of water-level wells the water-level summary leaves blank, from five other sources (a failed source is skipped, not fatal)
+    import fill_wl_depths
+    try:
+        fill_wl_depths.apply(out)
+    except Exception as e:
+        print('  well depths could not be filled:', e, '- run python tools/fill_wl_depths.py later', file=sys.stderr)
+    # geologic units (aquifers) of water-level and supply wells, from NMBGMR and USGS records
+    import fill_geology
+    try:
+        fill_geology.apply(out)
+    except Exception as e:
+        print('  geologic units could not be added:', e, '- run python tools/fill_geology.py later', file=sys.stderr)
     nw = sum(len(s['wells']) for s in systems.values())
     # stop rather than publish a damaged file: a failed source, or counts far below the last build's
     new = counts(out)
@@ -353,6 +367,12 @@ def main():
         print(f'WARNING: {a.out} is {mb:.1f} MB, over the {MAX_MB} MB limit. Use --max-pop to leave out larger systems, or lower NEAR_N.', file=sys.stderr)
     print(f'wrote {a.out}: {len(systems)} systems, {nw} sources; matched {n_match["5 m"]} within {MATCH_M} m and {n_match["owner and depth"]} by owner and depth; '
           f'{sum(1 for s in systems.values() for w in s["wells"] if w.get("ose", {}).get("pump"))} with metered pumping; {len(js) / 1e6:.2f} MB')
+    # the yearly water levels for the Summary tab are tied to this file's list of wells, so they are rebuilt with it
+    import build_levels
+    try:
+        build_levels.run(os.path.join(here, '..'))
+    except Exception as e:
+        print('  yearly water levels failed:', e, '- run python tools/build_levels.py later; until then the Summary tab has no water levels', file=sys.stderr)
 
 
 def counts(D):

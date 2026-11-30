@@ -2,12 +2,23 @@
 <html lang="en" data-theme="light">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#ffffff">
+<meta name="description" content="Small Water Systems Drought Tool: water-level monitoring, pumping and drought triggers for New Mexico's small community water systems.">
+<meta name="application-name" content="SWS Drought">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="SWS Drought">
+<meta name="apple-mobile-web-app-status-bar-style" content="default">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" type="image/png" sizes="192x192" href="icons/icon-192.png">
+<link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
+<meta name="sws-levels" content="data/levels-annual.js?v=202611291942">
 <title>NM Small Water Systems Drought Tool</title>
 <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.css">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link href="https://fonts.googleapis.com/css2?family=Spectral:ital,wght@0,400;0,500;0,600;0,700;1,400&family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600&display=swap" rel="stylesheet">
-<link rel="stylesheet" href="css/style.css?v=2026-11-23c">
+<link rel="stylesheet" href="css/style.css?v=2026-11-30q">
 </head>
 <body>
 
@@ -19,10 +30,14 @@
   <div class="spacer"></div>
   <div class="pill" id="pill-data">Loading…</div>
   <div class="pill" id="pill-dm" title="U.S. Drought Monitor map used for the drought column">Drought Monitor: loading…</div>
-  <button class="btn small" id="btn-link" title="Copy a link to this view: the selected system, the area and the filters">Copy link</button>
-  <button class="btn small" id="btn-reset" title="Reset the area, filters, panel sizes and map layers (your candidates, matches and triggers are kept)">Reset</button>
-  <button class="icon" id="theme-toggle" title="Switch light / dark" aria-label="Switch light or dark theme">◐</button>
-  <button class="icon" id="help-toggle" title="How the tool works and where the data comes from" aria-label="Help">?</button>
+  <div id="top-acts">
+    <button class="btn small" id="btn-link" title="Copy a link to this view: the selected system, the area and the filters">Copy link</button>
+    <button class="btn small" id="btn-reset" title="Reset everything: area, filters, panel sizes and the map (your candidates, matches and triggers are kept)">Reset all</button>
+    <div class="menu-note" id="menu-data"></div>
+  </div>
+  <button class="icon" id="more-toggle" aria-label="More: copy link, reset all" aria-expanded="false" aria-controls="top-acts">⋯</button>
+  <button class="icon" id="theme-toggle" title="Switch light / dark" aria-label="Switch light or dark theme"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="8.5"/><path d="M12 3.5a8.5 8.5 0 0 1 0 17z" class="fill"/></svg></button>
+  <button class="icon" id="help-toggle" title="How the dashboard works and where the data comes from" aria-label="Help">?</button>
 </header>
 
 <div id="body">
@@ -77,15 +92,18 @@
         <label class="chk" title="A subset of the small community systems, picked out by name: mutual domestic water consumers associations and water users associations (MDWCA, MDWA, WUA, Water Users Association, Mutual Domestic...)"><input type="checkbox" id="f-mdw"> Only mutual domestic and water users associations <small>(by name)</small></label>
         <label class="chk"><input type="checkbox" id="f-cand"> Only candidates <small id="cand-n"></small></label>
         <div class="sec">Water-level monitoring</div>
-        <p class="hint">A well counts as monitoring a system when it is one of its supply wells or close to them, and has a recent reading:</p>
+        <p class="hint">A well counts as monitoring a system when it is one of its supply wells, or close to them and in the same aquifer (the same geologic unit where it's recorded, else a similar depth), and has a recent reading:</p>
         <div class="frow"><label>Within <input type="number" class="mini" id="f-radius" min="0.25" max="5" step="0.25" value="2" title="Miles from any of the system's supply wells (up to 5: the data file keeps wells within 5 mi)"> mi of a supply well</label></div>
+        <div class="frow"><label title="A nearby well counts only when its total depth is within this share of one of the system's supply-well depths (the best stand-in for the same aquifer). 0 = any depth.">Nearby wells within <input type="number" class="mini" id="f-dtol" min="0" max="100" step="5" value="30"> % of a supply well's depth</label></div>
+        <label class="chk" title="Where NMBGMR or USGS records the geologic unit (aquifer) of both a supply well and a nearby well, a nearby well in a different unit doesn't count, even at a similar depth. A well in the same unit, group or family (data/unit-families.js) still needs a similar depth."><input type="checkbox" id="f-geo" checked> Match by geologic unit where it's recorded</label>
+        <label class="chk" title="About a quarter of the wells with water levels have no recorded depth in any source, so they can't be compared with the supply wells. Off: they don't count as monitoring a system (they still show on the map and in the chart list, marked). On: they count."><input type="checkbox" id="f-unk"> Count nearby wells of unknown depth</label>
         <div class="frow"><label>Measured in or after <input type="number" class="mini" id="f-since" min="1900" step="1" value="2020" title="A well counts only if its latest reading is from this year or later"></label></div>
         <div class="checks" id="f-mon"></div>
         <div class="sec">Drought Monitor this week</div>
         <div class="checks" id="f-dm"></div>
         <div class="sec">Water level now <span class="sec-note">(checked live, a few systems at a time)</span></div>
         <div class="checks" id="f-lvl"></div>
-        <p style="margin-top:14px"><button type="button" class="linkbtn" id="f-clear">Clear the filters</button></p>
+        <p style="margin-top:14px"><button type="button" class="linkbtn" id="f-clear" title="Clear these filters and keep the area and search; Reset area &amp; filters below clears everything chosen">Clear these filters</button></p>
       </div>
     </div>
     <div class="side-sum" id="side-sum"></div>
@@ -95,9 +113,10 @@
   <!-- map -->
   <main id="mapcol">
     <div id="map"></div>
-    <div id="map-ctl"><select id="basemap" aria-label="Basemap" title="Basemap"><option value="topo">Topographic</option><option value="light">Light gray</option><option value="imagery">Imagery</option></select></div>
+    <div id="map-ctl"><select id="basemap" aria-label="Basemap" title="Basemap"><option value="topo">Topographic</option><option value="light">Light gray</option><option value="imagery">Imagery</option></select><button type="button" class="btn small mapbtn" id="map-reset" title="Turn the map layers off, go back to the topographic basemap and zoom to the area (or all of New Mexico); the systems chosen are kept">Reset map</button></div>
     <button type="button" class="dopen hidden" id="side-show" title="Show the panel for choosing systems" aria-label="Show the panel for choosing systems">›</button>
     <button type="button" class="dopen hidden" id="panel-show" title="Show the data panel" aria-label="Show the data panel">‹</button>
+    <div id="map-peek" role="region" aria-label="Selected system"><div class="pk-txt"><b id="pk-name"></b><small id="pk-sub"></small></div><button type="button" class="btn small primary" id="pk-open">Details ›</button><button type="button" class="xbtn" id="pk-close" aria-label="Close this system">✕</button></div>
     <div id="draw-bar" class="hidden"><span id="draw-n">Click the first point</span><button type="button" class="btn small" id="draw-finish">Finish</button><button type="button" class="btn small" id="draw-cancel">Cancel</button></div>
   </main>
 
@@ -108,6 +127,7 @@
     <div class="dtabs" id="panel-tabs">
       <div class="dtablist" role="tablist" aria-label="Data">
       <button type="button" class="dtab active" data-pane="list" role="tab" aria-selected="true">Systems <span class="tab-badge" id="list-badge"></span></button>
+      <button type="button" class="dtab" data-pane="summary" role="tab" aria-selected="false" title="The systems listed together: by county, watershed, office, size or well depth, and over time">Summary</button>
       <button type="button" class="dtab sys" data-pane="overview" role="tab" aria-selected="false">Overview</button>
       <button type="button" class="dtab sys" data-pane="levels" role="tab" aria-selected="false">Water levels</button>
       <button type="button" class="dtab sys" data-pane="drought" role="tab" aria-selected="false">Precipitation</button>
@@ -125,6 +145,7 @@
           <button class="linkbtn" type="button" id="dec-save" title="Save your candidates, matches, intake depths and triggers as project-decisions.js, to share through the site's data folder">Save as file</button> ·
           <label class="linkbtn" for="dec-file" tabindex="0" title="Load a decisions file someone saved (it adds to and updates yours)">Load a file</label><input type="file" id="dec-file" accept=".js,.json" hidden></div>
       </div>
+      <div class="dpane" data-pane="summary" id="pane-summary" hidden></div>
       <div class="dpane sys" data-pane="overview" id="pane-overview" hidden></div>
       <div class="dpane sys" data-pane="levels" id="pane-levels" hidden></div>
       <div class="dpane sys" data-pane="drought" id="pane-drought" hidden></div>
@@ -132,6 +153,13 @@
     </div>
   </aside>
 </div>
+
+<!-- phones and narrow tablets: one view at a time -->
+<nav id="mnav" aria-label="Views">
+  <button type="button" data-view="side"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 5h16l-6 7.5V19l-4-2v-4.5z"/></svg><span>Choose <i id="mnav-filt"></i></span></button>
+  <button type="button" data-view="map"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 4 3 6.5v13.5l6-2.5 6 2.5 6-2.5V4l-6 2.5z M9 4v13.5 M15 6.5V20"/></svg><span>Map</span></button>
+  <button type="button" data-view="panel"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 6h12 M8 12h12 M8 18h12 M4 6h.01 M4 12h.01 M4 18h.01"/></svg><span>Data <i id="mnav-n"></i></span></button>
+</nav>
 
 <div class="modal hidden" id="help-modal" role="dialog" aria-modal="true" aria-labelledby="help-title">
   <div class="modal-card">
@@ -143,9 +171,9 @@
         <li><b>Supply well:</b> a well, spring or surface-water intake that supplies the system, from NMED's list of the system's sources.</li>
         <li><b>OSE well record:</b> the State Engineer's record of a well (Waters-to-Wells point of diversion) matched to a supply well. It gives the owner, depth, screen and meter readings.</li>
         <li><b>Water-level readings:</b> depth-to-water measurements in the NM Unified Water Data API (NMBGMR, USGS, OSE and others).</li>
-        <li><b>Nearby well:</b> a well with water-level readings near the system that is not one of its supply wells. It shows the aquifer around the system, not the supply well itself.</li>
+        <li><b>Nearby well:</b> a well near the system, with water-level readings, that is not one of its supply wells. It shows the aquifer around the system, not the supply well itself. It must also tap the <b>same aquifer</b>. <b>Geologic unit:</b> where NMBGMR or USGS records the geologic unit of both a supply well and a nearby well (about 70% of water-level wells have one, but only about 130 supply wells do, through a water-level well at them or an NMBGMR record of their OSE well), a nearby well in a different unit doesn't count, even at a similar depth. The same unit counts, and so does a formation of the same group ("Crevasse Canyon Formation of Mesaverde Group") or a unit of the same family in <code>data/unit-families.js</code> (now one: basin fill, meaning Santa Fe Group, its formations, Quaternary-Tertiary basin fill, alluvium, bolson, pediment and terrace deposits). The switch is <b>Match by geologic unit where it's recorded</b> in Filters. <b>And depth, always:</b> a nearby well must also be of a <b>similar depth</b>, whatever its unit. Total depth is the best stand-in available for the geologic unit a well draws on, so a 60 ft domestic well does not stand in for a 500 ft supply well. By default the nearby well's depth must be within 30% of one of the system's supply-well depths (OSE record, else NMED); this is set in Filters › Water-level monitoring, where 0 allows any depth. <b>Wells of unknown depth:</b> the water-level database has no depth for about 3,700 of its 12,600 wells, so the build looks in five other sources (NMBGMR's well records, water-quality records at the same well, USGS site records, the OSE record NMBGMR names, and OSE records at the same spot); that finds about 700 more, and the source is shown with the depth. Wells still without a depth can't be compared, so they <b>don't count</b> as monitoring a system unless <b>Count nearby wells of unknown depth</b> is on. They are not hidden: they show on the map as hollow triangles and in the chart list, marked "depth unknown, not counted". When none of the supply wells has a recorded depth, nearby wells of any depth count. Wells left out are counted on the system's Water levels tab and in the screening CSV.</li>
         <li><b>Monitoring</b>, for each system: <span class="tag own">supply well</span> when one of its supply wells has a water-level reading in or after the chosen year; <span class="tag near">nearby only</span> (shown as the distance) when only a nearby well within the chosen distance does; <span class="tag gap">none</span> when neither does. The map's system circles use the same colours.</li>
-        <li><b>Chart well:</b> the well whose readings a system's page charts: a monitored supply well when there is one, else the nearest nearby well. Pick any other above the chart or on the map.</li>
+        <li><b>Chart well:</b> the well whose readings a system's page charts: a monitored supply well when there is one, else the nearest nearby well of a similar depth (then the nearest of unknown depth). Pick any other above the chart or on the map.</li>
       </ul>
       <h4>Data</h4>
       <ul>
@@ -156,24 +184,25 @@
         <li><b>Your choices</b> (candidates, accepted and rejected matches, pump intake depths, triggers) are kept in your browser as you make them. To share them, <b>Save as file</b> at the foot of the Systems tab, put the file in the site's <code>data</code> folder as <code>project-decisions.js</code> and upload it: everyone's page takes those decisions in once (and again whenever the file changes); later changes in a browser stay that browser's own. <b>Load a file</b> takes in a file someone sent you.</li>
         <li><b>Matching OSE well records:</b> a supply well gets an OSE record within 5 m of NMED's location for it, or within 250 m when the OSE owner names the system <i>and</i> the well depths agree (within 5 ft or 5%). The two agencies often place the same well tens of metres apart (many OSE records are located only by PLSS section), while past about 25 m distance alone usually finds another well: across all small community systems, owner and depth agreed for 48% of pairs within 5 m, 15% at 50–100 m and 1% at 250–500 m. Other records nearby are listed as unconfirmed; <b>This is the well</b> and <b>Not this well</b> record your choice in this browser, and <b>Well matches (CSV)</b> lists everything.</li>
         <li><b>Metered pumping:</b> diversion-meter totals by OSE accounting year, harvested from the State Engineer's NMWRRS reports, for matched records only. A system with unmatched or unmetered supply wells pumps more than shown. Gallons per person per day uses NMED's population. The list shows the year of each figure.</li>
-        <li><b>Water-level readings at a supply well:</b> a well in the NM Unified Water Data API within 5 m of a supply well, or the NMBGMR network well whose OSE well ID is the supply well's OSE record, is that supply well. Other wells within the chosen distance are nearby wells. The distance can be up to 5 mi, the distance the data file keeps wells for. Readings are fetched live from the API when you open a well; the list of wells comes with the data file.</li>
+        <li><b>Water-level readings at a supply well:</b> a well in the NM Unified Water Data API within 5 m of a supply well, or the NMBGMR network well whose OSE well ID is the supply well's OSE record, is that supply well. Other wells within the chosen distance, and of a similar depth, are nearby wells. The distance can be up to 5 mi, the distance the data file keeps wells for. Readings are fetched live from the API when you open a well; the list of wells comes with the data file.</li>
         <li><b>Drought:</b> this week's U.S. Drought Monitor category at the system (NDMC, USDA, NOAA), fetched live each time the page opens, so it never needs updating. (The weekly Drought Monitor history is switched off because it would need updating every week; the code and its data file are kept, ready to switch back on.)</li>
       </ul>
       <h4>Pumping data checks</h4>
       <ul>
         <li>Every NMWRRS reading on the matched records' diversion meters is screened by the OSE Meter Harvester (<code>pod_explorer.py</code>, the same screening as the Water Use vs. Aquifer Conditions Explorer). Readings flagged as bad for totals are left out: <i>negative correction entries</i>, <i>unflagged negative entries</i>, <i>false rollover spikes</i> (a backwards reading booked as a register rollover), <i>spikes</i> (one reading at least 20 times the meter's median and 50 AF) and <i>implausible rates</i> (more than 10,000 gpm sustained). Totals are those readings summed by OSE year.</li>
         <li>Also flagged, with OSE's own figure kept for comparison: <i>negative annual totals</i> and <i>annual total spikes</i> in OSE's Year/Amount table, and years where that table and the readings disagree. Minor ones (estimated reads, catch-ups after missed reads, readings that went backward and were booked as 0) are counted but kept.</li>
-        <li>For each system: a last metered year more than 3 years ago, and gallons per person per day below 20 or above 500 (usually not every supply well is metered, or the population or a meter's units are off). Also flagged: a year whose total is more than 5 times, or less than a fifth of, the system's usual total in the years around it (often a missed or doubled reading the meter screening could not see). Every year stays in the chart and the table.</li>
-        <li>The pumping change keeps as much of the record as stays comparable: the latest three years against the three before, or two against two, ending in the latest year or the one before; only the meters that reported in every one of those years count, and no unusual year may fall inside.</li>
+        <li>For each system: a last metered year more than 3 years ago, and gallons per person per day below 20 or above 1,000 (usually not every supply well is metered, or the population or a meter's units are off). Also flagged: a year whose total is more than 5 times, or less than a fifth of, the system's usual total in the years around it (often a missed or doubled reading the meter screening could not see). Every year stays in the chart and the table.</li>
+        <li>The pumping change keeps as much of the record as stays comparable: the latest three years against the three before, or two against two, ending in the latest year or the one before, on the meters that reported in every one of those years and with no unusual year inside. When no such run exists, it still compares the latest three years with the three before, averaging each meter over the years it has (unusual years left out), and says so: less certain, but nothing is left blank that has figures.</li>
         <li>⚠ marks systems and years with something to check. Each system's Pumping tab lists every check and flagged reading with its explanation; <b>Pumping checks (CSV)</b> lists them for all systems listed.</li>
       </ul>
       <h4>Status and triggers</h4>
       <ul>
-        <li><b>Level against the well's history:</b> the latest monthly value is compared with the same well's readings over the baseline years. When at least 9 of the 12 calendar months have 5 readings in their three-month window (the month and its neighbours), the comparison is with the same time of year; otherwise with the whole record. <i>Watch</i> beyond the 75th percentile of depth, <i>warning</i> beyond the 90th, <i>emergency</i> deeper than any baseline reading. The latest reading is not part of its own baseline.</li>
-        <li><b>Water above the pump</b> (supply wells only): the pump intake depth you enter, minus the depth to water, against 50 / 25 / 10 ft. No pump depth is guessed. Until one is entered, the deepest the pump could be is used instead and labelled as such: the bottom of the screen from the OSE well log, else the bottom of the well (OSE, else NMED). A real intake sits at or above that, so the trigger can then only fire late, never early.</li>
-        <li>The status is the more severe of the two. A latest reading more than two years old gives no current status. All values are starting points to set with each system's operator; they are kept in this browser per system and printed with the summary.</li>
+        <li><b>Where they come from:</b> the proposal sets no numbers; it calls for system-specific thresholds developed with each system. The starting values below come from the project lead (Nov 2026) and are meant to be set with each system's operator. A blank box leaves that level out. To change a value for one system, type it in that system's trigger table on the Water levels tab (it shows outlined). To change the starting values for every system, set the table the way you want and tap <b>Use these for every system</b>; <b>Save as file</b> on the Systems tab shares them with everyone, with your other choices.</li>
+        <li><b>Water-level trend:</b> the Theil-Sen slope of the monthly levels over the last 10 years of readings (adjustable). <i>Watch</i> when the water is falling faster than 1 ft/yr, <i>warning</i> faster than 2 ft/yr, <i>emergency</i> faster than 5 ft/yr. The Mann-Kendall test checks whether the trend stands out from scatter in the readings (p ≤ 0.1). When the water is falling faster than a limit but the test can't confirm it, the status is <span class="lv notsig">not significant</span>, not normal: the decline may be real but the readings are too scattered or too few to be sure, so look at the chart and get more readings. 6 monthly values over at least 3 years are needed (when the window holds fewer, it reaches back to the latest 6, up to twice its length). It applies to supply wells and nearby wells alike.</li>
+        <li><b>Close to the bottom</b> (supply wells only): the water left above the bottom of the well, as a share of the well's total depth. <i>Watch</i> within 20% of the depth from the bottom, <i>warning</i> within 10%, <i>emergency</i> within 5%. The total depth is the OSE well record's, else NMED's, else the water-level well's. When a pump intake depth is entered (rarely known), it replaces the well depth; the pump sits higher than the bottom, so it runs short sooner. Nothing is guessed: with no depth known, this trigger is left out.</li>
+        <li>The status is the more severe of the two. A latest reading more than two years old gives no current status. The chart's shaded band (the middle half of the well's readings for the time of year) and the "deeper than x% of readings" line are context only, not triggers.</li>
         <li><b>Pumped readings:</b> readings qualified as pumping or otherwise affected (but not "not affected"), and readings more than 25 ft below the well's usual winter level (Nov–Mar, five years around), are left out unless you turn that off.</li>
-        <li><b>Level now</b> in the list is each listed system's status at its default chart well with its own triggers, worked out live a few systems at a time (the readings come from the API, so nothing needs updating). "Old" means the latest reading is more than two years old.</li>
+        <li><b>Level now</b> in the list is each listed system's status (normal, not significant, watch, warning, emergency) at its default chart well with its own triggers, worked out live a few systems at a time (the readings come from the API, so nothing needs updating). "Old" means the latest reading is more than two years old.</li>
       </ul>
       <h4>Precipitation and the drought indicator</h4>
       <ul>
@@ -181,17 +210,34 @@
         <li>The chosen well's yearly median level is compared with precipitation summed over the last 1 to 15 years, both as standardized indices; the best period is how much of the past the well "remembers". The drought indicator puts the latest period's precipitation against every such period since 1895.</li>
         <li><b>Could it be chance?</b> Picking the best of 15 periods, with slow-changing water levels and few years, gives high correlations by chance (with 15 years of levels and no real link, r of 0.5 or more about a third of the time). So the same search is run 300 times with the years of precipitation shuffled; a link is reported only when a match as strong came up in 5% of those tries or fewer. The period chart's dashed line is the correlation that 95% of shuffled tries stay below.</li>
       </ul>
+      <h4>Summary: all the systems listed, and over time</h4>
+      <ul>
+        <li>The <b>Summary</b> tab works on the systems listed: all of New Mexico unless an area or filters are chosen in the left panel.</li>
+        <li><b>The systems now:</b> counts by county, HUC-8 subbasin, NMED office, size, type or supply-well depth: people served, monitoring, Level now, this week's drought and metered pumping. It has a CSV.</li>
+        <li><b>Water levels over time, by well depth:</b> wells are grouped by total depth, the best stand-in available for which aquifer a well draws on. A scatter of every nearby well mixes shallow domestic wells with deep supply wells, so depth groups are kept apart. The groups are less than 100, 100–300, 300–600 and 600 ft or more by default, and you can change them. Each line is the change in depth to water shared by the wells in a group. It is fitted as each well's own level plus a yearly change, by median polish (the "matched wells" method of the Drought vs Groundwater Level Dashboard). This lets wells measured in different years be combined, and no single well can pull the line far. The yearly values are stored with the tool in <code>data/levels-annual.js</code>, one median per well per year, with pumped readings left out.</li>
+        <li><b>Compare two periods:</b> each well's median level in an earlier and a later period (by default the last five complete years against the same five years ten years before). For each depth group it gives the median change and the share of wells rising, falling slowly, and falling faster than the watch and emergency rates. The pumping table uses the same periods and counts every metered system with a figure in both: each meter is averaged over the years it has in each period (the partial year and unusual years left out). Systems with some years or meters missing are counted as "partial"; those with figures in only one period are counted and listed, not dropped. <i>Only complete records</i> narrows it to systems reporting every year on every meter. Both tables have CSVs, well by well and system by system.</li>
+        <li><b>Pumping compared with the state:</b> the median and middle half of gallons per person per day, the pumping change and the latest year's acre-feet, by group, against all metered small and very small community systems in New Mexico. Each system's Pumping tab shows where that system falls among them and among its own size class (for example "higher than 65% of them"). Only figures over 1,000 gallons per person per day (usually a meter or population problem) are left out of the statewide figures; low figures are flagged in the checks but stay in.</li>
+        <li><b>Metered pumping by year:</b> the cleaned totals of the systems listed, stacked by group. <i>Only systems reporting every year</i> keeps the same systems throughout, so systems that start or stop reporting do not change the total.</li>
+      </ul>
       <h4>Using the page</h4>
       <ul>
-        <li><b>Choosing and viewing:</b> the left panel chooses the systems. <b>Area &amp; search</b> limits them by place: a county, HUC-8 subbasin or HUC-10 watershed (by where the supply wells are), an area you draw on the map, or a boundary file you upload. <b>Filters</b> limits them by what they are: network, mutual domestic, size, type, NMED office, pumping data, monitoring, this week's drought and the water level now. The right panel shows the data: <b>Systems</b> is the list of the systems chosen; <b>Overview</b>, <b>Water levels</b>, <b>Precipitation</b> and <b>Pumping</b> show the selected system.</li>
+        <li><b>Choosing and viewing:</b> the left panel chooses the systems. <b>Area &amp; search</b> limits them by place: a county, HUC-8 subbasin or HUC-10 watershed (by where the supply wells are), an area you draw on the map, or a boundary file you upload. <b>Filters</b> limits them by what they are: network, mutual domestic, size, type, NMED office, pumping data, monitoring, this week's drought and the water level now. The right panel shows the data: <b>Systems</b> is the list of the systems chosen; <b>Summary</b> sums them up and compares periods; <b>Overview</b>, <b>Water levels</b>, <b>Precipitation</b> and <b>Pumping</b> show the selected system.</li>
         <li><b>Panels:</b> drag a panel's inner edge to resize it (double-click to reset); ‹ and › hide and show them. Sizes are remembered.</li>
+        <li><b>On a phone or a narrow tablet</b> (900 px wide or less) the page shows one view at a time: <b>Choose</b> (area and filters), <b>Map</b> and <b>Data</b> (the list, the Summary and the system's tabs), from the bar at the bottom. Tapping a system on the map selects it and shows its name at the foot of the map, with <b>Details</b> to open its tabs; tapping a well charts it. <b>Copy link</b>, <b>Reset all</b> and the data dates are under ⋯ at the top. Wide tables scroll sideways, and in the list the system names stay in place.</li>
+        <li><b>Notes by touch:</b> on a touch screen, the notes that show on hover with a mouse show in a bubble: tap a value, label or column heading, or press and hold a button or a row (where a tap does something). Tap anywhere to close it.</li>
+        <li><b>Install it on a phone:</b> on an iPhone or iPad, open the site in Safari, tap Share, then <b>Add to Home Screen</b>. On Android, open it in Chrome, tap ⋮, then <b>Install app</b> (or <b>Add to Home screen</b>). It then opens full screen like an app, named "SWS Drought". The data still comes live from the sources, so it needs a connection; the last view opened is kept for when the signal drops.</li>
         <li><b>Map:</b> circles are systems, coloured by monitoring and sized by people served; diamonds are the selected system's supply wells (filled blue when they have water-level readings); triangles are other wells with readings. The legend explains each symbol (click its title to fold it) and turns on every system, service areas, all wells with water levels and this week's Drought Monitor; county and HUC-8 outlines are in <b>Area &amp; search</b>. The chosen area is outlined in black. Basemap at the top right.</li>
         <li><b>List:</b> click a column to sort; with a row selected, the up and down arrow keys move through the systems.</li>
         <li><b>Charts:</b> the time charts line up and share one hover line; each has a PNG button and a CSV of its figures. Each card has a "How to read this" note.</li>
-        <li><b>Copy link</b> copies a link to the selected system with the area and filters (a drawn or uploaded area is not part of the link). <b>Reset</b> puts the area, filters, panels and map back to their defaults and keeps your candidates, matches, intake depths and triggers.</li>
+        <li><b>Copy link</b> copies a link to the selected system along with the area and filters. A drawn or uploaded area is not part of the link. There are three resets, and none of them touches your candidates, matches, intake depths or triggers:
+          <ul>
+            <li><b>Reset area &amp; filters</b>, at the foot of the left panel, goes back to small community systems in all of New Mexico. <b>Clear these filters</b> keeps the area and the search.</li>
+            <li><b>Reset map</b>, by the basemap, turns the map layers off, goes back to the topographic basemap, and zooms to the area (or to all of New Mexico).</li>
+            <li><b>Reset all</b>, at the top, does both and also resets the panel sizes.</li>
+          </ul></li>
       </ul>
       <h4>Updating</h4>
-      <p>Only after an OSE meter harvest: <code>python tools/pumping_qc.py</code> refreshes the pumping and its checks in <code>data/water-systems.js</code>; <code>python tools/build_water_systems.py</code> rebuilds everything (systems, matches, wells, areas, pumping) and stops without writing if a source fails. Everything else (readings, precipitation, this week's Drought Monitor) is fetched live. See README.</p>
+      <p>Only after an OSE meter harvest: <code>python tools/pumping_qc.py</code> refreshes the pumping and its checks in <code>data/water-systems.js</code>; <code>python tools/build_water_systems.py</code> rebuilds everything (systems, matches, wells, areas, pumping and the yearly water levels for the Summary) and stops without writing if a source fails. <code>python tools/fill_wl_depths.py</code> looks again for the depths of wells that have none (it runs with the full rebuild too). <code>python tools/build_levels.py</code> rebuilds the yearly water levels alone, whenever convenient: it adds the latest readings, but nothing breaks if it waits. Everything else (readings, precipitation, this week's Drought Monitor) is fetched live. See README.</p>
     </div>
   </div>
 </div>
@@ -199,14 +245,15 @@
 
 <script src="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.js"></script>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/Chart.js/4.5.1/chart.umd.min.js"></script>
-<script src="data/water-systems.js?v=202611232155"></script>
+<script src="data/water-systems.js?v=202611300928"></script>
 <script src="data/thornburg-network.js?v=2026-11-23b"></script>
 <script src="data/project-decisions.js?v=2026-11-23"></script>
+<script src="data/unit-families.js?v=2026-11-30"></script>
 <!-- Drought Monitor history: switched off (it needs weekly updates). To turn it back on, run python tools/build_drought.py and
      uncomment the next two lines; the Drought Monitor card, the drought-week shading and the status line then come back.
 <script src="https://cdnjs.cloudflare.com/ajax/libs/pako/2.1.0/pako.min.js"></script>
 <script src="data/usdm.js?v=202611121030"></script>
 -->
-<script src="js/app.js?v=2026-11-23d"></script>
+<script src="js/app.js?v=2026-11-30q"></script>
 </body>
 </html>
