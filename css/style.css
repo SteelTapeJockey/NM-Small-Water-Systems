@@ -575,3 +575,14 @@ table.sumt tr.tot td{font-weight:700; color:var(--ink-1); border-top:2px solid v
   .chartbox{height:240px;} .chartbox.short{height:190px;}
   #map-peek{bottom:12px;} body.has-sel:not(.drawing) #map-ctl{bottom:80px;}
 }
+
+/* phones and narrow tablets: the Systems tab scrolls as a whole. The list itself takes the full height of the view (with its own
+   sticky header and sideways scroll), and the downloads and Your choices come after it, instead of squeezing it to a row or two.
+   With no system selected, the "No system selected" note is left out to give the list the room. */
+@media screen and (max-width: 900px){
+  #panel .dpane[data-pane="list"]{display:block; overflow-y:auto; -webkit-overflow-scrolling:touch;}
+  #panel .dpane[data-pane="list"] #table-wrap{height:100%; min-height:240px; overflow:auto;}
+  body:not(.has-sel) #panel-head{display:none;}
+}
+
+.pc-q{width:100%; margin:6px 0 0; padding:6px 8px; border:1px solid var(--border); border-radius:7px; background:var(--surface-1); color:var(--ink-1); font-size:13px;}

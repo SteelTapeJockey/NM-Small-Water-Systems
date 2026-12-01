@@ -31,6 +31,13 @@ const LEVEL_WORD = {normal: 'normal', notsig: 'not significant', watch: 'watch',
 // the yellow-to-red of the status levels and the Drought Monitor
 const MAPC = {own: '#1d4e89', near: '#78b2e0', gap: '#a23f9c', edge: 'rgba(20,28,20,.55)', ink: '#20291f', other: '#8a9285', old: '#b3b9ae'};
 const MON_WORD = {own: 'supply well', near: 'nearby only', gap: 'none'};
+// what "none" means for one system: no counted well, and the measured wells that were left out (with why)
+function gapTxt(s){
+  const r = S.f.radius, y = S.f.since, o = s._recentOut || [];
+  if(!o.length) return `no well within ${r} mi measured in or after ${y}`;
+  const w = WL(o[0][0]);
+  return `no well of a similar depth (or the same unit) within ${r} mi measured in or after ${y}. ${o.length} measured well${o.length === 1 ? ' is' : 's are'} left out: nearest ${w.name}, ${dist(o[0][1])}, ${w.depth ? fmt(w.depth) + ' ft deep' : 'depth unknown'}, last read ${w.last}, ${o[0][2]}${s._depths.length ? ` (supply wells ${[...new Set(s._depths.map(v => Math.round(v)))].sort((a, b) => a - b).map(v => fmt(v)).join(', ')} ft)` : ''}. Widen the depth rule or switch off the unit match in Filters to count it`;
+}
 // the top status level had another name until Nov 30, 2026; settings and links saved before then still work
 const levelKeyNow = k => k === 'emer' + 'gency' ? 'critical' : k;
 
@@ -200,6 +207,10 @@ function derive(){
     nearByDepth(sys, radM);
     const ownRecent = sys.own.filter(o => lastYr(o[0]) >= since), nearRecent = sys._near.filter(o => o[1] <= radM && lastYr(o[0]) >= since);
     sys._mon = ownRecent.length ? 'own' : (nearRecent.length ? 'near' : 'gap');
+    // measured wells within the distance that don't count (another depth, another unit, or no depth), so "none" can say what is there
+    const counted = new Set(sys._near.map(o => o[0])), unk = new Set((sys._nearUnk || []).map(o => o[0])), tol = S.f.depthTol / 100;
+    sys._recentOut = sys.near.filter(o => o[1] <= radM && lastYr(o[0]) >= since && !counted.has(o[0])).map(o => { const d = S.wl[o[0]][5];
+      return [o[0], o[1], unk.has(o[0]) ? 'depth unknown' : d > 0 && tol > 0 && sys._depths.length && !sys._depths.some(x => Math.abs(d - x) <= tol * x) ? 'another depth' : 'another geologic unit']; });
     sys._nearest = nearRecent.find(o => o[2] === 'unit') || nearRecent.find(o => o[2] === 'similar') || nearRecent[0] || null;   // the same unit, then a similar depth, first
     const rd = ownRecent.length || nearRecent.length ? refDefault(sys) : null;   // the same chart well as Level now and the system page
     sys._ref = rd != null ? rd : (sys.own[0] ? sys.own[0][0] : null);
@@ -401,7 +412,7 @@ function renderFacets(){
   const f = S.f, row = (attr, k, label, n) => `<label class="chk"><input type="checkbox" ${attr}="${k}" ${f[{'data-mon': 'monOff', 'data-dm': 'dmOff', 'data-lvl': 'lvlOff'}[attr]].includes(k) ? '' : 'checked'}>${label}<span class="cnt">${n.toLocaleString()}</span></label>`;
   $('f-mon').innerHTML = row('data-mon', 'own', '<span class="tag own">supply well</span><span class="lbl">a supply well is measured</span>', mc.own)
     + row('data-mon', 'near', `<span class="tag near">nearby only</span><span class="lbl">a well within ${f.radius} mi</span>`, mc.near)
-    + row('data-mon', 'gap', '<span class="tag gap">none</span><span class="lbl">nothing measured</span>', mc.gap);
+    + row('data-mon', 'gap', '<span class="tag gap">none</span><span class="lbl">no well that counts</span>', mc.gap);
   $('f-dm').innerHTML = !S.drought ? `<p class="hint">${S.droughtErr ? 'The Drought Monitor could not be reached.' : 'Loading this week\'s map…'}</p>`
     : row('data-dm', 'none', '<span class="dm none">none</span><span class="lbl">not dry</span>', dc.none) + [0, 1, 2, 3, 4].map(k => row('data-dm', String(k), dmChip(k) + `<span class="lbl">${DM_NAMES[k]}</span>`, dc[k])).join('');
   const lc = {critical: 0, warning: 0, watch: 0, notsig: 0, normal: 0, old: 0, nostatus: 0}; let pend = 0;
@@ -463,7 +474,8 @@ function updateLvlCells(){ document.querySelectorAll('#list tbody tr[data-id]').
 function monCell(s){
   if(s._mon === 'own') return '<span class="tag own" title="One of the system\'s supply wells has water-level readings">supply well</span>';
   if(s._nearest){ const w = WL(s._nearest[0]); return `<span title="No supply well measured. Nearest other well measured in or after ${S.f.since}${s._nearest[2] === 'unit' ? ' in the same geologic unit' : s._nearest[2] === 'similar' ? ' of a similar depth' : s._nearest[2] === 'unknown' ? ' (its depth is unknown)' : ''}: ${esc(w.name)} (${esc(w.source)})${w.depth ? ', ' + fmt(w.depth) + ' ft deep' : ''}, last reading ${esc(w.last)}"><span class="tag near">${dist(s._nearest[1])}</span> <small class="yr">${w.last.slice(0, 4)}</small></span>`; }
-  return `<span class="tag gap" title="No well within ${S.f.radius} mi measured in or after ${S.f.since}">none</span>`;
+  const o = s._recentOut || [];
+  return `<span class="tag gap" title="${esc(gapTxt(s).replace(/^n/, 'N'))}">none</span>${o.length ? `<small class="yr" title="${esc(gapTxt(s))}">${o.length} other</small>` : ''}`;
 }
 function renderList(){
   const {k, dir} = S.sort;
@@ -648,7 +660,7 @@ function legendKey(){
   return `<div class="lg-sec">Systems <small>circle size = people served</small></div>
     ${row(svgSym('circle', MAPC.own, MAPC.edge, 1), 'A supply well is measured')}
     ${row(svgSym('circle', MAPC.near, MAPC.edge, 1), `Only a nearby well (within ${r} mi) is measured`)}
-    ${row(svgSym('circle', MAPC.gap, MAPC.edge, 1), `Nothing measured within ${r} mi`)}
+    ${row(svgSym('circle', MAPC.gap, MAPC.edge, 1), `No counted well within ${r} mi (none measured, or only of another depth or unit)`)}
     ${row(svgSym('circle', '#fff', MAPC.other, 1.3), 'Other system, not in the list', 'lg-other')}
     <div class="lg-note">Measured: a water-level reading in ${y} or later.</div>
     <div class="lg-selsec"><div class="lg-sec">Selected system</div>
@@ -740,7 +752,7 @@ function renderMapSystems(){
     mk.on('click', () => { if(!S.drawing) select(s.id); }); mk.addTo(S.layers.sys); });
   S.sys.forEach(s => { if(!show.has(s.id) || s.id === S.sel) return;
     const mk = L.circleMarker([s.lat, s.lon], {radius: 3 + Math.min(7, Math.sqrt(s.pop) / 8), color: S.sel === s.id ? MAPC.ink : MAPC.edge, weight: S.sel === s.id ? 2.5 : 1, fillColor: MAPC[s._mon], fillOpacity: .95});
-    mk.bindTooltip(`<b>${esc(s.name)}</b><br>${fmt(s.pop)} people · ${s._mon === 'own' ? 'water levels measured in a supply well' : s._mon === 'near' ? 'no supply well measured; nearest other well ' + dist(s._nearest[1]) : 'no well measured within ' + S.f.radius + ' mi'}`);
+    mk.bindTooltip(`<b>${esc(s.name)}</b><br>${fmt(s.pop)} people · ${s._mon === 'own' ? 'water levels measured in a supply well' : s._mon === 'near' ? 'no supply well measured; nearest other well ' + dist(s._nearest[1]) : gapTxt(s)}`);
     mk.on('click', () => { if(!S.drawing) select(s.id); }); mk.addTo(S.layers.sys); });
 }
 
@@ -808,7 +820,7 @@ function tabIntoView(){
 function renderPeek(){
   const sys = S.sel && S.byId.get(S.sel); document.body.classList.toggle('has-sel', !!sys); if(!sys) return;
   $('pk-name').textContent = sys.name;
-  $('pk-sub').textContent = `${fmt(sys.pop)} people · ${sys._mon === 'own' ? 'supply well measured' : sys._mon === 'near' ? 'nearby well ' + dist(sys._nearest[1]) : 'nothing measured within ' + S.f.radius + ' mi'}`;
+  $('pk-sub').textContent = `${fmt(sys.pop)} people · ${sys._mon === 'own' ? 'supply well measured' : sys._mon === 'near' ? 'nearby well ' + dist(sys._nearest[1]) : (sys._recentOut && sys._recentOut.length ? 'no counted well; ' + sys._recentOut.length + ' measured of another depth or unit' : 'nothing measured within ' + S.f.radius + ' mi')}`;
 }
 function shut(which, on){
   document.body.classList.toggle(which + '-shut', on); $(which + '-show').classList.toggle('hidden', !on);
@@ -1006,7 +1018,7 @@ function select(id, opts){
   if(!opts.stay && (!S.tab || S.tab === 'list' || S.tab === 'summary')) setTab(store.get('swsTab', 'overview'));
 }
 function destroyCharts(){
-  ['lv-canvas', 'pr-canvas', 'cmp-canvas', 'k-canvas', 'dm-canvas'].forEach(id => { const c = Chart.getChart(id); if(c) c.destroy(); });
+  ['lv-canvas', 'pr-canvas', 'cmp-canvas', 'k-canvas', 'dm-canvas', 'pc-canvas'].forEach(id => { const c = Chart.getChart(id); if(c) c.destroy(); });
   if(S.lvChart){ S.lvChart.destroy(); S.lvChart = null; } if(S.pumpChart){ S.pumpChart.destroy(); S.pumpChart = null; }
 }
 function clearSel(){
@@ -1066,7 +1078,7 @@ function renderDetail(){
       <div class="fact"><div class="v">${sys.store_gal ? fmt(sys.store_gal) : '–'}</div><div class="l">gallons of storage (NMED)</div></div>
       <div class="fact"><div class="v">${sys._pumpAf == null ? '–' : (sys._pumpFlags.length ? '<span class="pflag">⚠</span> ' : '') + fmt(sys._pumpAf, 1) + ' AF'}</div><div class="l">${sys._pumpAf == null ? 'no metered pumping found' : 'pumped in ' + sys._pumpLast + (sys._gpcd ? ' · ' + fmt(sys._gpcd) + ' gal/person/day' : '') + (sys._nPump < sys.wells.length ? ' (metered wells only)' : '') + (sys._pumpFlags.length ? '<br>Check: ' + esc(sys._pumpFlags.join('; ')) + ' (Pumping tab)' : '')}</div></div>
       <div class="fact"><div class="v">${dmChip(sys._dm)}</div><div class="l">Drought Monitor: ${esc(dmTxt)}${droughtDate() ? ' (map of ' + droughtDate() + ')' : ''}</div></div>
-      <div class="fact"><div class="v"><span class="tag ${sys._mon}">${sys._mon === 'near' ? dist(sys._nearest[1]) : MON_WORD[sys._mon]}</span></div><div class="l">monitoring: ${sys._mon === 'own' ? 'water levels are measured in one of its supply wells' : sys._mon === 'near' ? 'no supply well measured; nearest other well measured in or after ' + S.f.since : 'no well within ' + S.f.radius + ' mi measured in or after ' + S.f.since}</div></div>
+      <div class="fact"><div class="v"><span class="tag ${sys._mon}">${sys._mon === 'near' ? dist(sys._nearest[1]) : MON_WORD[sys._mon]}</span></div><div class="l">monitoring: ${sys._mon === 'own' ? 'water levels are measured in one of its supply wells' : sys._mon === 'near' ? 'no supply well measured; nearest other well measured in or after ' + S.f.since : esc(gapTxt(sys))}</div></div>
     </div>
   </div>
   <div class="card">
@@ -1145,7 +1157,7 @@ function renderDetail(){
       <p class="hint">Diversion-meter totals by OSE accounting year from the State Engineer's NMWRRS reports, for the ${sys._nPump} of ${sys.wells.length} supply wells whose matched OSE record has meter readings, with the meter readings the OSE Meter Harvester flags as bad left out (see the checks below)${S.partialYr && pumpYrs.includes(S.partialYr) ? `; ${S.partialYr} is a partial year` : ''}. ⚠ marks years with flagged readings. Gallons per person per day uses NMED's population served. Change: ${esc(sys._pumpChg == null ? sys._pumpChgWhy || 'too few years' : (sys._pumpChg > 0 ? '+' : '') + fmt(sys._pumpChg) + '%, ' + sys._pumpChgWhy)}.</p>`
       : `<p class="hint" style="margin:0">No metered pumping was found for this system's matched OSE records.${sys._nOse < sys.wells.length ? ' Some supply wells have no matched OSE record; accepting the right one in the Overview tab adds its meter readings.' : ''}</p>`}
   </div>
-  ${pumpYrs.length ? stateCmpHtml(sys) + pumpChecksHtml(sys) : ''}
+  ${pumpYrs.length ? stateCmpHtml(sys) : ''}${pumpCmpHtml(sys)}${pumpYrs.length ? pumpChecksHtml(sys) : ''}
   <div id="print-foot">Printed ${today} from the NM Small Water Systems Drought Tool. Sources: NMED Drinking Water Bureau sources; NM Office of the State Engineer Waters-to-Wells records and NMWRRS meter reports; NM Unified Water Data API water levels; U.S. Drought Monitor (NDMC, USDA, NOAA). Triggers are screening values set for planning, not regulatory limits.</div>`;
   if($('lv-ref')) $('lv-ref').addEventListener('change', e => { S.ref = +e.target.value; renderDetail(); });
   const alsoN = () => { const n = S.refExtra.size, el = $('lv-also-n'); if(el) el.textContent = n ? '(' + n + ' added)' : ''; const c = $('lv-also-clear'); if(c) c.hidden = !n; };
@@ -1175,7 +1187,7 @@ function renderDetail(){
   el.querySelectorAll('[data-reject]').forEach(b => b.addEventListener('click', () => { setChoice(srcKey(sys, sys.wells[+b.dataset.reject]), {pod: null, at: today}); refresh(); }));
   el.querySelectorAll('[data-undo]').forEach(b => b.addEventListener('click', () => { setChoice(srcKey(sys, sys.wells[+b.dataset.undo]), undefined); refresh(); }));
   el.querySelectorAll('[data-intake]').forEach(inp => inp.addEventListener('change', () => { setIntake(sys, sys.wells[+inp.dataset.intake], inp.value); renderLevels(); }));
-  renderFocusMap(sys); renderUsdm(); renderLevels(); renderPumping(sys);
+  renderFocusMap(sys); renderUsdm(); renderLevels(); renderPumping(sys); setupPumpCmp(sys);
 }
 // the depth the "close to the bottom" trigger is measured to: the pump intake depth when one is entered for the supply well (better,
 // but rarely known), else the total depth of the well: the OSE well record's, else NMED's, else the water-level well's. Nothing is
@@ -1416,6 +1428,50 @@ function renderPumping(sys){
     scales: {x: {stacked: true, ticks: {color: muted}, grid: {display: false}}, y: {stacked: true, ticks: {color: muted}, title: {display: true, text: 'Acre-feet', color: muted}, grid: {color: 'rgba(125,136,115,.2)'}},
       g: {position: 'right', ticks: {color: muted}, title: {display: true, text: 'Gal/person/day', color: muted}, grid: {display: false}, beginAtZero: true}}}});
 }
+// ---- this system's pumping beside other systems of the user's choosing: year by year, per person or in acre-feet ------------------
+// Every metered system in the data file is offered, nearest first; any number can be ticked (kept while other systems are opened).
+function pumpCmpHtml(sys){
+  const sel = S.pumpCmp || (S.pumpCmp = new Set()), m = S.sys.filter(s => s.id !== sys.id && s._pumpYrs.size);
+  const km = s => (S.map ? S.map.distance([sys.lat, sys.lon], [s.lat, s.lon]) : 0);
+  const opts = m.map(s => [s, km(s)]).sort((a, b) => a[1] - b[1]);
+  return `<div class="card" id="pump-cmp"><h3>Compared with other systems<span class="spacer"></span><span class="noprint"><button class="btn mini" data-png="pc-canvas" title="Save the chart">PNG</button> <button class="btn mini" id="pc-csv">Yearly figures (CSV)</button></span></h3>
+    <div class="tools noprint"><label>Show <select id="pc-what"><option value="gpcd">gallons per person per day</option><option value="af">acre-feet</option></select></label></div>
+    <details class="lv-also noprint" ${sel.size ? 'open' : ''}><summary>Choose systems to compare <span id="pc-n">${sel.size ? '(' + [...sel].filter(id => id !== sys.id).length + ' chosen)' : `(${m.length} metered systems, nearest first)`}</span></summary>
+      <input type="search" id="pc-q" class="pc-q" placeholder="Find by name, county or PWS ID" aria-label="Find systems to compare">
+      <div class="also-list" role="group" aria-label="Systems to compare">${opts.map(([s, d]) => `<label data-q="${esc((s.name + ' ' + s.county + ' ' + s.id).toLowerCase())}"><input type="checkbox" data-pc="${esc(s.id)}" ${sel.has(s.id) ? 'checked' : ''}> ${esc(s.name)} · ${esc(s.county)} · ${dist(d)} · ${fmt(s.pop)} people${s._pumpFlags.length ? ' · ⚠' : ''}</label>`).join('')}</div>
+      <p class="hint"><button type="button" class="linkbtn" id="pc-clear">Clear the chosen systems</button></p></details>
+    <div class="chartbox short"><canvas id="pc-canvas"></canvas><div class="chart-empty" id="pc-empty" hidden></div></div>
+    <div id="pc-table"></div>
+    <p class="hint">Metered, matched supply wells only, as everywhere on this tab; ⚠ marks systems with a pumping check to look at (unusual years are drawn as triangles and counted). The partial year ${S.partialYr || ''} is left out. Gallons per person per day uses NMED's population served, so it compares systems of different sizes.</p></div>`;
+}
+function setupPumpCmp(sys){
+  const box = $('pump-cmp'); if(!box) return;
+  const n = () => { const k = [...S.pumpCmp].filter(id => id !== sys.id).length; $('pc-n').textContent = k ? '(' + k + ' chosen)' : ''; };
+  box.querySelectorAll('input[data-pc]').forEach(inp => inp.addEventListener('change', () => { inp.checked ? S.pumpCmp.add(inp.dataset.pc) : S.pumpCmp.delete(inp.dataset.pc); n(); renderPumpCmp(sys); }));
+  $('pc-q').addEventListener('input', e => { const q = e.target.value.trim().toLowerCase(); box.querySelectorAll('.also-list label').forEach(l => { l.hidden = !!q && !l.dataset.q.includes(q); }); });
+  $('pc-clear').addEventListener('click', () => { S.pumpCmp.clear(); box.querySelectorAll('input[data-pc]').forEach(x => { x.checked = false; }); n(); renderPumpCmp(sys); });
+  $('pc-what').value = store.get('swsPcWhat', 'gpcd'); $('pc-what').addEventListener('change', e => { store.set('swsPcWhat', e.target.value); renderPumpCmp(sys); });
+  $('pc-csv').addEventListener('click', () => downloadCsv(`pumping_compared_${sys.id}.csv`, S.pcCsv || []));
+  renderPumpCmp(sys);
+}
+function renderPumpCmp(sys){
+  const cv = $('pc-canvas'); if(!cv) return; const old = Chart.getChart(cv); if(old) old.destroy();
+  const what = $('pc-what').value, list = [sys, ...[...S.pumpCmp].filter(id => id !== sys.id && S.byId.has(id)).map(id => S.byId.get(id))];
+  const pal = ADD_PAL[document.documentElement.dataset.theme === 'dark' ? 'dark' : 'light'], ink = cssv('--ink-1'), muted = cssv('--muted');
+  const val = (s, y) => { const af = s._pumpYrs.get(y); return af == null ? null : what === 'af' ? af : s.pop > 0 ? af * 325851 / 365 / s.pop : null; };
+  const yrs = [...new Set(list.flatMap(s => [...s._pumpYrs.keys()]))].filter(y => y !== S.partialYr).sort((a, b) => a - b);
+  const empty = $('pc-empty');
+  if(!yrs.length){ empty.hidden = false; cv.style.display = 'none'; empty.textContent = 'No metered pumping for this system; choose systems above to see theirs.'; }
+  else { empty.hidden = true; cv.style.display = '';
+    const ds = list.map((s, k) => { const col = k ? pal[(k - 1) % pal.length] : ink;
+      return {label: s.name + (k ? '' : ' (this system)'), data: yrs.map(y => ({x: y, y: val(s, y)})), borderColor: col, backgroundColor: col, borderWidth: k ? 1.6 : 2.6, pointRadius: yrs.map(y => s._pumpOdd.has(y) ? 5 : 2.5), pointStyle: yrs.map(y => s._pumpOdd.has(y) ? 'triangle' : 'circle'), spanGaps: false, tension: 0}; });
+    new Chart(cv.getContext('2d'), {type: 'line', data: {datasets: ds}, options: {responsive: true, maintainAspectRatio: false, animation: false, parsing: false, interaction: {mode: 'nearest', axis: 'x', intersect: false},
+      plugins: {legend: {labels: {color: cssv('--ink-2'), boxWidth: 10}}, tooltip: {callbacks: {title: it => it.length ? String(it[0].parsed.x) : '', label: c => `${c.dataset.label}: ${c.parsed.y == null ? '–' : fmt(c.parsed.y, what === 'af' && c.parsed.y < 10 ? 2 : 0) + (what === 'af' ? ' AF' : ' gal/person/day')}${list[c.datasetIndex]._pumpOdd.has(c.parsed.x) ? ' ⚠ unusual year' : ''}`}}},
+      scales: {x: {type: 'linear', ticks: {color: muted, precision: 0, callback: v => String(v)}, grid: {display: false}}, y: {beginAtZero: true, ticks: {color: muted}, grid: {color: 'rgba(125,136,115,.2)'}, title: {display: true, text: what === 'af' ? 'Acre-feet (OSE year)' : 'Gallons per person per day', color: muted}}}}}); }
+  const row = s => `<tr><td class="nm">${esc(s.name)}${s === sys ? ' <small>(this system)</small>' : ''}<small class="blk">${esc(s.county)} · ${fmt(s.pop)} people · ${s._nPump} of ${s.wells.length} wells metered</small></td><td>${s._pumpLast || '–'}</td><td>${s._pumpAf == null ? '–' : fmt(s._pumpAf, s._pumpAf < 10 ? 1 : 0)}</td><td>${s._gpcd == null ? '–' : fmt(s._gpcd) + (s._gpcd < PUMP_CHECK.lowGpcd || s._gpcd > PUMP_CHECK.highGpcd ? ' ⚠' : '')}</td><td>${s._pumpChg == null ? '–' : (s._pumpChg > 0 ? '+' : '') + fmt(s._pumpChg) + '%' + (s._pumpChgOdd && s._pumpChgOdd.length ? ' ⚠' : '')}</td></tr>`;
+  $('pc-table').innerHTML = list.length > 1 ? `<div class="scroll-x" tabindex="0" role="region" aria-label="Systems compared (table, scrolls sideways)"><table class="sumt"><thead><tr><th>System</th><th>Latest year</th><th>AF</th><th>Gal/person/day</th><th>Change</th></tr></thead><tbody>${list.map(row).join('')}</tbody></table></div>` : '';
+  S.pcCsv = [['pws_id', 'system_name', 'population', 'ose_year', 'pumped_af', 'gallons_per_person_per_day', 'unusual_year'], ...list.flatMap(s => yrs.filter(y => s._pumpYrs.has(y)).map(y => [s.id, s.name, s.pop, y, +s._pumpYrs.get(y).toFixed(3), s.pop > 0 ? Math.round(s._pumpYrs.get(y) * 325851 / 365 / s.pop) : '', s._pumpOdd.has(y) ? 'yes' : '']))];
+}
 function renderFocusMap(sys){
   const g = S.layers.focus; g.clearLayers(); S.layers.ref.clearLayers();
   const lg = $('map-legend'); if(lg) lg.classList.add('has-sel');
@@ -1471,7 +1527,7 @@ Chart.register({id: 'swsSync',
 function savePng(id, sys){
   const c = Chart.getChart(id); if(!c){ toast('Nothing to save yet'); return; }
   const a = document.createElement('a'); a.href = c.toBase64Image('image/png', 1);
-  a.download = `${sys ? sys.id + '_' : ''}${{'lv-canvas': 'water_levels', 'pr-canvas': 'precipitation', 'cmp-canvas': 'water_level_vs_precipitation', 'k-canvas': 'precipitation_period', 'dm-canvas': 'drought_monitor', 'pump-canvas': 'pumping', 'sum-lv-canvas': 'water_level_change_by_well_depth', 'sum-rate-canvas': 'water_level_rate_between_periods', 'sum-pump-canvas': 'metered_pumping_by_year'}[id] || id}.png`;
+  a.download = `${sys ? sys.id + '_' : ''}${{'lv-canvas': 'water_levels', 'pr-canvas': 'precipitation', 'cmp-canvas': 'water_level_vs_precipitation', 'k-canvas': 'precipitation_period', 'dm-canvas': 'drought_monitor', 'pump-canvas': 'pumping', 'pc-canvas': 'pumping_compared_with_other_systems', 'sum-lv-canvas': 'water_level_change_by_well_depth', 'sum-rate-canvas': 'water_level_rate_between_periods', 'sum-pump-canvas': 'metered_pumping_by_year'}[id] || id}.png`;
   document.body.appendChild(a); a.click(); a.remove();
 }
 // normal scores (Blom): ranks to standard normal quantiles, as in the drought tool's SGI and SPI
@@ -1720,7 +1776,7 @@ function usdmCsv(){
 function listCsv(){
   const rows = [['pws_id', 'system_name', 'candidate', 'system_type', 'mutual_domestic', 'county', 'city', 'population', 'size_class', 'storage_gal', 'supply_wells', 'supply_wells_with_ose_record', 'supply_wells_with_metered_pumping',
     'pumped_af_last_complete_year', 'pumping_year', 'gallons_per_person_per_day', 'pumping_change_pct_last3_vs_prior3', 'pumping_change_basis', 'pumping_checks', 'flagged_meter_readings', 'monitoring', 'supply_wells_with_water_levels', 'nearest_other_well', 'nearest_other_well_source', 'nearest_other_well_mi', 'nearest_other_well_last_reading', 'nearest_other_well_depth_ft', 'supply_well_depths_ft', 'nearby_wells_left_out_different_depth',
-    'chart_well', 'water_level_now', 'level_trend_ft_per_yr', 'trend_category', 'drought_monitor', 'drought_monitor_date', 'monitoring_radius_mi', 'measured_in_or_after', 'nearby_depth_within_pct', 'supply_well_geologic_units', 'nearest_other_well_geologic_unit', 'nearest_other_well_counted_by', 'nearby_wells_left_out_different_unit', 'nearby_wells_not_counted_unknown_depth', 'gpcd_higher_than_pct_of_nm_small_community', 'pumping_change_higher_than_pct_of_nm_small_community', 'gpcd_higher_than_pct_of_fully_metered_systems', 'water_level_now_from', 'water_level_now_check']];
+    'chart_well', 'water_level_now', 'level_trend_ft_per_yr', 'trend_category', 'drought_monitor', 'drought_monitor_date', 'monitoring_radius_mi', 'measured_in_or_after', 'nearby_depth_within_pct', 'supply_well_geologic_units', 'nearest_other_well_geologic_unit', 'nearest_other_well_counted_by', 'nearby_wells_left_out_different_unit', 'nearby_wells_not_counted_unknown_depth', 'gpcd_higher_than_pct_of_nm_small_community', 'pumping_change_higher_than_pct_of_nm_small_community', 'gpcd_higher_than_pct_of_fully_metered_systems', 'water_level_now_from', 'water_level_now_check', 'measured_wells_not_counted']];
   listRows().forEach(s => { const n = s._nearest ? WL(s._nearest[0]) : null, r = s._ref != null ? WL(s._ref) : null;
     rows.push([s.id, s.name, cands().has(s.id) ? 'yes' : '', TYPE_NAMES[s.type] || s.type, s.mdw ? 'yes' : 'no', s.county, s.city, s.pop, s.size, s.store_gal, s.wells.length, s._nOse, s._nPump,
       s._pumpAf == null ? '' : +s._pumpAf.toFixed(3), s._pumpLast || '', s._gpcd == null ? '' : Math.round(s._gpcd), s._pumpChg == null ? '' : Math.round(s._pumpChg), s._pumpChgWhy, s._pumpFlags.join('; '), s._anoms.length,
@@ -1730,7 +1786,8 @@ function listCsv(){
       ...['gpcd', 'chg'].map(k => { const m = PUMP_MEASURES.find(x => x.k === k), v = m.v(s); return v != null && m.ok(v) ? pctRank(v, refScope()[k]) : ''; }),
       (v => v != null && PUMP_MEASURES[0].ok(v) ? pctRank(v, refFull().gpcd) : '')(s._gpcd),
       (() => { const L = S.lvl.get(s.id), src = L && L.i != null ? lvSource(s, L.i) : null; return src ? src.t.replace(', depth ?', ', depth not compared') : ''; })(),
-      ...(() => { const L = S.lvl.get(s.id), src = L && L.i != null ? lvSource(s, L.i) : null; return [src && src.unk ? src.note : '']; })()]); });
+      ...(() => { const L = S.lvl.get(s.id), src = L && L.i != null ? lvSource(s, L.i) : null; return [src && src.unk ? src.note : '']; })(),
+      (s._recentOut || []).map(o => `${WL(o[0]).name} (${dist(o[1])}, ${WL(o[0]).depth ? fmt(WL(o[0]).depth) + ' ft' : 'depth unknown'}, ${o[2]})`).join('; ')]); });
   downloadCsv('small_water_systems_screening_' + today + '.csv', rows);
 }
 function matchesCsv(){
