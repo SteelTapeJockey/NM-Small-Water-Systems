@@ -586,3 +586,12 @@ table.sumt tr.tot td{font-weight:700; color:var(--ink-1); border-top:2px solid v
 }
 
 .pc-q{width:100%; margin:6px 0 0; padding:6px 8px; border:1px solid var(--border); border-radius:7px; background:var(--surface-1); color:var(--ink-1); font-size:13px;}
+
+/* phones: the download buttons stay in a slim bar along the bottom of the Systems tab while the list scrolls (one row; it scrolls
+   sideways if the buttons don't fit), with a shadow so it reads as a bar over the list */
+@media screen and (max-width: 900px){
+  #panel .dpane[data-pane="list"] #table-wrap{height:calc(100% - 50px);}
+  #panel .dpane[data-pane="list"] .list-foot{position:sticky; bottom:0; z-index:3; flex-wrap:nowrap; overflow-x:auto; gap:6px; padding:6px 8px;
+    background:var(--surface-2, var(--surface-1)); border-top:1px solid var(--border); box-shadow:0 -3px 8px rgba(0,0,0,.12);}
+  #panel .dpane[data-pane="list"] .list-foot .btn{flex:0 0 auto; font-size:12px; padding:7px 10px; white-space:nowrap; min-height:36px;}
+}
