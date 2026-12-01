@@ -276,7 +276,10 @@ def main():
                None if t.get('slope_per_year') is None else round(t['slope_per_year'], 3), t.get('trend_category') or '', None if t.get('mk_p_value') is None else round(t['mk_p_value'], 4)]
         wl_idx[k] = len(WL); WL.append(row)
         grid.setdefault((int(lat * 20), int(lon * 20)), []).append(wl_idx[k])
-    by_nm_name = {WL[i][2].upper(): i for i in range(len(WL)) if WL[i][0] == 'NMBGMR'}
+    WL, wl_idx = merge_twins(WL)   # one well recorded under more than one source becomes one well
+    grid = {}
+    for i, r in enumerate(WL): grid.setdefault((int(r[3] * 20), int(r[4] * 20)), []).append(i)
+    by_nm_name = {nm.upper(): i for i, r in enumerate(WL) for src, _, nm, *_ in [r[:3]] + (r[12] if len(r) > 12 else []) if src == 'NMBGMR'}
     def wl_near(lat, lon, m):
         cy, cx, out = int(lat * 20), int(lon * 20), []
         r = int(m / 5000) + 1
@@ -388,6 +391,53 @@ def previous_counts(path):
         return counts(json.loads(body.rstrip().rstrip(';')))
     except Exception:
         return {}
+
+
+TWIN_M = 10          # water-level records this close (m) and of the same depth are one well recorded under more than one source
+TWIN_DEPTH = 0.10    # same depth: both depths recorded and within this share of each other
+
+
+def merge_twins(WL):
+    """One physical well is often recorded under two or three sources (telemetry and manual, NMBGMR and USGS). Records within TWIN_M
+    of each other whose recorded depths agree (within TWIN_DEPTH) become one well, so it is counted once and charted with all its
+    readings. The merged row keeps the place, name and depth of the record with the most readings; its reading count, first and last
+    dates cover all of them; row[12] lists the other records as [source, id, name, readings]. Returns (rows, {(source, id): index})
+    with every record's key pointing at its well. Records of unknown depth are never merged."""
+    parent = list(range(len(WL)))
+    def find(i):
+        while parent[i] != i: parent[i] = parent[parent[i]]; i = parent[i]
+        return i
+    grid = {}
+    for i, r in enumerate(WL): grid.setdefault((int(r[3] * 2000), int(r[4] * 2000)), []).append(i)
+    for i, A in enumerate(WL):
+        if not A[5]: continue
+        a, b = int(A[3] * 2000), int(A[4] * 2000)
+        for x in (a - 1, a, a + 1):
+            for y in (b - 1, b, b + 1):
+                for j in grid.get((x, y), ()):
+                    B = WL[j]
+                    if j > i and B[5] and metres(A[3], A[4], B[3], B[4]) <= TWIN_M and abs(A[5] - B[5]) <= TWIN_DEPTH * max(A[5], B[5]):
+                        parent[find(j)] = find(i)
+    groups = {}
+    for i in range(len(WL)): groups.setdefault(find(i), []).append(i)
+    out, key, done = [], {}, set()
+    for i in range(len(WL)):
+        g = groups[find(i)]
+        if g[0] in done: continue
+        done.add(g[0])
+        rep = max(g, key=lambda j: (WL[j][6] or 0, -j))
+        row = list(WL[rep])
+        if len(g) > 1:
+            row[6] = sum(WL[j][6] or 0 for j in g)
+            row[7] = min((WL[j][7] for j in g if WL[j][7]), default='')
+            row[8] = max((WL[j][8] for j in g if WL[j][8]), default='')
+            if row[9] is None:
+                t = max((j for j in g if WL[j][9] is not None), key=lambda j: WL[j][6] or 0, default=None)
+                if t is not None: row[9:12] = WL[t][9:12]
+            row.append([[WL[j][0], WL[j][1], WL[j][2], WL[j][6] or 0] for j in g if j != rep])
+        for j in g: key[(WL[j][0], str(WL[j][1]))] = len(out)
+        out.append(row)
+    return out, key
 
 
 def stamp_index(root, fname):

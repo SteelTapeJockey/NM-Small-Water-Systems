@@ -64,6 +64,15 @@ The data file is a script rather than `.json` so the page also works when opened
   (downloads and Your choices come after it). Each Pumping tab has **Compared with other systems**: tick any metered systems
   (nearest first, with a search box) to chart their yearly gallons per person per day or acre-feet beside this one, with a table
   and a CSV. A system shown as *none* now says which measured wells within the distance were left out and why.
+- **One well, several records (Dec 1):** water-level records within 10 m whose recorded depths agree within 10% are one well
+  (`merge_twins` in `tools/build_water_systems.py`; `TWIN_M`, `TWIN_DEPTH`): counted once, charted with every record's readings
+  (same-day duplicates kept once), and named together on the chart-well line. 324 records were merged into 295 wells near the
+  systems. Records of unknown depth are never merged.
+- **Left panel (Dec 1):** the tabs are **Area Filter** (draw, county, HUC-10, your own boundary) and **Data Filters** (search and
+  everything else). HUC-8 is set aside for now (hidden; the code stays). Boundary files: KML, KMZ, GeoJSON (also with a UTM or NM State
+  Plane "crs"), shapefile (.zip, or .shp with .prj), CSV (lon/lat columns, grouped by an id/name/part column, or a WKT column), WKT
+  and GPX; projected coordinates in Transverse Mercator (UTM, NM State Plane, from the .prj) are converted. The list's Wells column
+  is now three: **Supply wells**, **OSE matched**, **Metered**.
 - **Fixes:** the partial pumping year comes from the harvest date (`harvest_date`, written by `tools/pumping_qc.py`), not the
   browser's clock, so the half-harvested 2026 does not count as complete from 1 January; Level now is worked out again after
   "Use these for every system" or a trigger change (it stayed at "…"); **Save as file** now saves the starting triggers

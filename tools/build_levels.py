@@ -54,7 +54,7 @@ def not_pumped(rs):
 def run(root):
     data = os.path.join(root, 'data', 'water-systems.js')
     D = json.loads(open(data, encoding='utf-8').read().split('["systems"] = ', 1)[1].rstrip().rstrip(';'))
-    idx = {(r[0], str(r[1])): i for i, r in enumerate(D['wl'])}
+    idx = {(src, str(rid)): i for i, r in enumerate(D['wl']) for src, rid, *_ in [r[:2]] + (r[12] if len(r) > 12 else [])}   # merged records count for their well
     by = defaultdict(list); off, n_all, n_kept = 0, 0, 0
     print('Yearly water levels (NM Unified Water Data API, in bulk)…')
     while True:

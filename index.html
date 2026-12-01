@@ -13,12 +13,12 @@
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="icon" type="image/png" sizes="192x192" href="icons/icon-192.png">
 <link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
-<meta name="sws-levels" content="data/levels-annual.js?v=202611301408">
+<meta name="sws-levels" content="data/levels-annual.js?v=202612011158">
 <title>NM Small Water Systems Drought Tool</title>
 <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.css">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link href="https://fonts.googleapis.com/css2?family=Spectral:ital,wght@0,400;0,500;0,600;0,700;1,400&family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600&display=swap" rel="stylesheet">
-<link rel="stylesheet" href="css/style.css?v=2026-11-30z3">
+<link rel="stylesheet" href="css/style.css?v=2026-12-01a">
 </head>
 <body>
 
@@ -45,8 +45,8 @@
   <aside id="side" class="drawer" aria-label="Choose systems">
     <div class="dtabs">
       <div class="dtablist" role="tablist" aria-label="Choose systems by">
-      <button type="button" class="dtab active" data-pane="area" role="tab" aria-selected="true">Area &amp; search</button>
-      <button type="button" class="dtab" data-pane="filters" role="tab" aria-selected="false">Filters <span class="tab-badge" id="filt-badge"></span></button>
+      <button type="button" class="dtab active" data-pane="area" role="tab" aria-selected="true">⬠ Area Filter</button>
+      <button type="button" class="dtab" data-pane="filters" role="tab" aria-selected="false">☰ Data Filters <span class="tab-badge" id="filt-badge"></span></button>
       </div>
       <span class="spacer"></span>
       <button type="button" class="dhide" id="side-hide" title="Hide this panel" aria-label="Hide the panel for choosing systems">‹</button>
@@ -55,24 +55,26 @@
       <div class="dpane" data-pane="area">
         <p class="hint">Where to look. One area at a time limits the list and the map; choosing another replaces it.</p>
         <div class="area-now" id="area-now"></div>
-        <div class="sec">Search</div>
-        <input type="search" class="field" id="q" placeholder="System name, PWS ID or city" autocomplete="off">
         <div class="sec">Draw on the map</div>
         <button type="button" class="btn wide primary" id="btn-draw">⬠ Draw an area</button>
         <p class="hint">Click points on the map; double-click, or click the first point, to finish. Esc cancels.</p>
         <div class="sec">County</div>
         <select class="field" id="a-county" aria-label="County"><option value="">Choose a county…</option></select>
         <label class="chk"><input type="checkbox" data-lay="counties"> Show all county boundaries <small id="lay-n-counties"></small></label>
-        <div class="sec">HUC-8 subbasin <span class="sec-note">(USGS Watershed Boundary Dataset)</span></div>
+        <div hidden><!-- HUC-8 is set aside for now (user, Nov 30); the code still uses these -->
         <select class="field" id="a-huc8" aria-label="HUC-8 subbasin"><option value="">Choose a subbasin…</option></select>
-        <label class="chk"><input type="checkbox" data-lay="huc8"> Show all HUC-8 subbasins <small id="lay-n-huc8"></small></label>
-        <div class="sec">HUC-10 watershed</div>
+        <label class="chk"><input type="checkbox" data-lay="huc8"> Show all HUC-8 subbasins <small id="lay-n-huc8"></small></label></div>
+        <div class="sec">HUC-10 watershed <span class="sec-note">(USGS Watershed Boundary Dataset)</span></div>
         <select class="field" id="a-huc10" aria-label="HUC-10 watershed"><option value="">Choose a watershed…</option></select>
-        <div class="sec">Your own boundary <span class="sec-note">(GeoJSON or KML, longitude/latitude)</span></div>
-        <label class="btn wide" for="a-file" tabindex="0">Upload a boundary</label><input type="file" id="a-file" accept=".geojson,.json,.kml" hidden>
+        <div class="sec">Your own boundary</div>
+        <label class="btn wide" for="a-file" tabindex="0">Upload a boundary</label><input type="file" id="a-file" multiple accept=".geojson,.json,.kml,.kmz,.zip,.shp,.prj,.dbf,.shx,.cpg,.csv,.txt,.wkt,.gpx" hidden>
+        <p class="hint">KML, KMZ, GeoJSON, a shapefile (the .zip, or the .shp and .prj together), CSV (longitude and latitude columns, or a WKT column), WKT or GPX. Longitude/latitude, UTM or NM State Plane.</p>
         <p class="hint">Counties and watersheds are matched by where the system's supply wells are, not by the county NMED lists.</p>
       </div>
       <div class="dpane" data-pane="filters" hidden>
+        <p class="hint">What to list: which systems, by name, kind, size, monitoring, drought and pumping. Combines with the Area Filter.</p>
+        <div class="sec">Search</div>
+        <input type="search" class="field" id="q" placeholder="System name, PWS ID or city" autocomplete="off">
         <div class="sec">Network</div>
         <div class="seg grid three" id="kind">
           <button type="button" data-k="small" class="active" title="Community systems of up to 3,300 people (EPA very small and small): the project's scope">Small community</button>
@@ -171,7 +173,7 @@
         <li><b>Supply well:</b> a well, spring or surface-water intake that supplies the system, from NMED's list of the system's sources.</li>
         <li><b>OSE well record:</b> the State Engineer's record of a well (Waters-to-Wells point of diversion) matched to a supply well. It gives the owner, depth, screen and meter readings.</li>
         <li><b>Water-level readings:</b> depth-to-water measurements in the NM Unified Water Data API (NMBGMR, USGS, OSE and others).</li>
-        <li><b>Nearby well:</b> a well near the system, with water-level readings, that is not one of its supply wells. It shows the aquifer around the system, not the supply well itself. It must also tap the <b>same aquifer</b>. <b>Geologic unit:</b> where NMBGMR or USGS records the geologic unit of both a supply well and a nearby well (about 70% of water-level wells have one, but only about 130 supply wells do, through a water-level well at them or an NMBGMR record of their OSE well), a nearby well in a different unit doesn't count, even at a similar depth. The same unit counts, and so does a formation of the same group ("Crevasse Canyon Formation of Mesaverde Group") or a unit of the same family in <code>data/unit-families.js</code> (now one: basin fill, meaning Santa Fe Group, its formations, Quaternary-Tertiary basin fill, alluvium, bolson, pediment and terrace deposits). The switch is <b>Match by geologic unit where it's recorded</b> in Filters. <b>And depth, always:</b> a nearby well must also be of a <b>similar depth</b>, whatever its unit. Total depth is the best stand-in available for the geologic unit a well draws on, so a 60 ft domestic well does not stand in for a 500 ft supply well. By default the nearby well's depth must be within 30% of one of the system's supply-well depths (OSE record, else NMED); this is set in Filters › Water-level monitoring, where 0 allows any depth. <b>Wells of unknown depth:</b> the water-level database has no depth for about 3,700 of its 12,600 wells, so the build looks in five other sources (NMBGMR's well records, water-quality records at the same well, USGS site records, the OSE record NMBGMR names, and OSE records at the same spot); that finds about 700 more, and the source is shown with the depth. Wells still without a depth can't be compared, so they <b>don't count</b> as monitoring a system unless <b>Count nearby wells of unknown depth</b> is on. They are not hidden: they show on the map as hollow triangles and in the chart list, marked "depth unknown, not counted". When none of the supply wells has a recorded depth, nearby wells of any depth count. Wells left out are counted on the system's Water levels tab and in the screening CSV.</li>
+        <li><b>Nearby well:</b> a well near the system, with water-level readings, that is not one of its supply wells. It shows the aquifer around the system, not the supply well itself. It must also tap the <b>same aquifer</b>. <b>Geologic unit:</b> where NMBGMR or USGS records the geologic unit of both a supply well and a nearby well (about 70% of water-level wells have one, but only about 130 supply wells do, through a water-level well at them or an NMBGMR record of their OSE well), a nearby well in a different unit doesn't count, even at a similar depth. The same unit counts, and so does a formation of the same group ("Crevasse Canyon Formation of Mesaverde Group") or a unit of the same family in <code>data/unit-families.js</code> (now one: basin fill, meaning Santa Fe Group, its formations, Quaternary-Tertiary basin fill, alluvium, bolson, pediment and terrace deposits). The switch is <b>Match by geologic unit where it's recorded</b> in Data Filters. <b>And depth, always:</b> a nearby well must also be of a <b>similar depth</b>, whatever its unit. Total depth is the best stand-in available for the geologic unit a well draws on, so a 60 ft domestic well does not stand in for a 500 ft supply well. By default the nearby well's depth must be within 30% of one of the system's supply-well depths (OSE record, else NMED); this is set in Data Filters › Water-level monitoring, where 0 allows any depth. <b>Wells of unknown depth:</b> the water-level database has no depth for about 3,700 of its 12,600 wells, so the build looks in five other sources (NMBGMR's well records, water-quality records at the same well, USGS site records, the OSE record NMBGMR names, and OSE records at the same spot); that finds about 700 more, and the source is shown with the depth. Wells still without a depth can't be compared, so they <b>don't count</b> as monitoring a system unless <b>Count nearby wells of unknown depth</b> is on. They are not hidden: they show on the map as hollow triangles and in the chart list, marked "depth unknown, not counted". When none of the supply wells has a recorded depth, nearby wells of any depth count. Wells left out are counted on the system's Water levels tab and in the screening CSV.</li>
         <li><b>Monitoring</b>, for each system: <span class="tag own">supply well</span> when one of its supply wells has a water-level reading in or after the chosen year; <span class="tag near">nearby only</span> (shown as the distance) when only a nearby well within the chosen distance does; <span class="tag gap">none</span> when neither does. The map's system circles use the same colours.</li>
         <li><b>Chart well:</b> the well whose readings a system's page charts: a supply well measured since the chosen year when there is one, else the best recent nearby well (same geologic unit and similar depth first, then similar depth, then any). A supply well with no recent reading is used only when no recent nearby well exists, so the Monitoring and Level now columns agree. When none of a system's supply wells has a recorded depth, nearby wells of any depth are offered and marked <i>depth ?</i> in the list. Pick any other above the chart or on the map.</li>
       </ul>
@@ -221,14 +223,15 @@
       </ul>
       <h3>Using the page</h3>
       <ul>
+        <li><b>One well, several records:</b> a well is often recorded under two or three sources (telemetry and hand measurements, NMBGMR and USGS). Records within 10 m of each other with the same recorded depth (within 10%) are treated as one well: counted once, and charted with the readings of all its records (a reading two sources both carry is kept once). The chart-well line names the records. Records with no recorded depth are never merged.</li>
         <li><b>One system at a time:</b> choosing a system (in the list or on the map) narrows the Systems tab and the Summary to that system alone, and their CSVs too; the map keeps every system listed so you can pick another. <b>✕ Clear selection</b> (in the system's header, above the list, in the Summary, or <b>✕ Clear</b> on a phone's map) shows every system listed again.</li>
         <li><b>Several wells on one chart:</b> on the Water levels tab, <b>Add other wells to the chart</b> lists every well within the distance; tick as many as you like. The status and triggers stay with the well chosen above; the added wells are drawn in their own colours, ringed on the map, and included in the readings CSV.</li>
-        <li><b>Choosing and viewing:</b> the left panel chooses the systems. <b>Area &amp; search</b> limits them by place: a county, HUC-8 subbasin or HUC-10 watershed (by where the supply wells are), an area you draw on the map, or a boundary file you upload. <b>Filters</b> limits them by what they are: network, mutual domestic, size, type, NMED office, pumping data, monitoring, this week's drought and the water level now. The right panel shows the data: <b>Systems</b> is the list of the systems chosen; <b>Summary</b> sums them up and compares periods; <b>Overview</b>, <b>Water levels</b>, <b>Precipitation</b> and <b>Pumping</b> show the selected system.</li>
+        <li><b>Choosing and viewing:</b> the left panel chooses the systems. <b>Area Filter</b> limits them by place: a county, HUC-8 subbasin or HUC-10 watershed (by where the supply wells are), an area you draw on the map, or a boundary file you upload. <b>Data Filters</b> limits them by name and by what they are: network, mutual domestic, size, type, NMED office, pumping data, monitoring, this week's drought and the water level now. The right panel shows the data: <b>Systems</b> is the list of the systems chosen; <b>Summary</b> sums them up and compares periods; <b>Overview</b>, <b>Water levels</b>, <b>Precipitation</b> and <b>Pumping</b> show the selected system.</li>
         <li><b>Panels:</b> drag a panel's inner edge to resize it (double-click to reset); ‹ and › hide and show them. Sizes are remembered.</li>
         <li><b>On a phone or a narrow tablet</b> (900 px wide or less) the page shows one view at a time: <b>Choose</b> (area and filters), <b>Map</b> and <b>Data</b> (the list, the Summary and the system's tabs), from the bar at the bottom. Tapping a system on the map selects it and shows its name at the foot of the map, with <b>Details</b> to open its tabs; tapping a well charts it. <b>Copy link</b>, <b>Reset all</b> and the data dates are under ⋯ at the top. Wide tables scroll sideways, and in the list the system names stay in place.</li>
         <li><b>Notes by touch:</b> on a touch screen, the notes that show on hover with a mouse show in a bubble: tap a value, label or column heading, or press and hold a button or a row (where a tap does something). Tap anywhere to close it.</li>
         <li><b>Install it on a phone:</b> on an iPhone or iPad, open the site in Safari, tap Share, then <b>Add to Home Screen</b>. On Android, open it in Chrome, tap ⋮, then <b>Install app</b> (or <b>Add to Home screen</b>). It then opens full screen like an app, named "SWS Drought". The data still comes live from the sources, so it needs a connection; the last view opened is kept for when the signal drops.</li>
-        <li><b>Map:</b> circles are systems, coloured by monitoring and sized by people served; diamonds are the selected system's supply wells (filled blue when they have water-level readings); triangles are other wells with readings. The legend explains each symbol (click its title to fold it) and turns on every system, service areas, the wells with water levels within the chosen distance of the systems listed (it follows the distance as you change it) and this week's Drought Monitor; county and HUC-8 outlines are in <b>Area &amp; search</b>. The chosen area is outlined in black. Basemap at the top right.</li>
+        <li><b>Map:</b> circles are systems, coloured by monitoring and sized by people served; diamonds are the selected system's supply wells (filled blue when they have water-level readings); triangles are other wells with readings. The legend explains each symbol (click its title to fold it) and turns on every system, service areas, the wells with water levels within the chosen distance of the systems listed (it follows the distance as you change it) and this week's Drought Monitor; county outlines are in the <b>Area Filter</b>. The chosen area is outlined in black. Basemap at the top right.</li>
         <li><b>List:</b> click a column to sort; with a row selected, the up and down arrow keys move through the systems.</li>
         <li><b>Charts:</b> the time charts line up and share one hover line; each has a PNG button and a CSV of its figures. Each card has a "How to read this" note.</li>
         <li><b>Copy link</b> copies a link to the selected system along with the area and filters. A drawn or uploaded area is not part of the link. There are three resets, and none of them touches your candidates, matches, intake depths or triggers:
@@ -247,7 +250,7 @@
 
 <script src="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.js"></script>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/Chart.js/4.5.1/chart.umd.min.js"></script>
-<script src="data/water-systems.js?v=202611301407"></script>
+<script src="data/water-systems.js?v=202612011157"></script>
 <script src="data/thornburg-network.js?v=2026-11-23b"></script>
 <script src="data/project-decisions.js?v=2026-11-23"></script>
 <script src="data/unit-families.js?v=2026-11-30"></script>
@@ -256,6 +259,6 @@
 <script src="https://cdnjs.cloudflare.com/ajax/libs/pako/2.1.0/pako.min.js"></script>
 <script src="data/usdm.js?v=202611121030"></script>
 -->
-<script src="js/app.js?v=2026-11-30z2"></script>
+<script src="js/app.js?v=2026-12-01b"></script>
 </body>
 </html>

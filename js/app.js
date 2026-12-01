@@ -36,7 +36,7 @@ function gapTxt(s){
   const r = S.f.radius, y = S.f.since, o = s._recentOut || [];
   if(!o.length) return `no well within ${r} mi measured in or after ${y}`;
   const w = WL(o[0][0]);
-  return `no well of a similar depth (or the same unit) within ${r} mi measured in or after ${y}. ${o.length} measured well${o.length === 1 ? ' is' : 's are'} left out: nearest ${w.name}, ${dist(o[0][1])}, ${w.depth ? fmt(w.depth) + ' ft deep' : 'depth unknown'}, last read ${w.last}, ${o[0][2]}${s._depths.length ? ` (supply wells ${[...new Set(s._depths.map(v => Math.round(v)))].sort((a, b) => a - b).map(v => fmt(v)).join(', ')} ft)` : ''}. Widen the depth rule or switch off the unit match in Filters to count it`;
+  return `no well of a similar depth (or the same unit) within ${r} mi measured in or after ${y}. ${o.length} measured well${o.length === 1 ? ' is' : 's are'} left out: nearest ${w.name}, ${dist(o[0][1])}, ${w.depth ? fmt(w.depth) + ' ft deep' : 'depth unknown'}, last read ${w.last}, ${o[0][2]}${s._depths.length ? ` (supply wells ${[...new Set(s._depths.map(v => Math.round(v)))].sort((a, b) => a - b).map(v => fmt(v)).join(', ')} ft)` : ''}. Widen the depth rule or switch off the unit match in Data Filters to count it`;
 }
 // the top status level had another name until Nov 30, 2026; settings and links saved before then still work
 const levelKeyNow = k => k === 'emer' + 'gency' ? 'critical' : k;
@@ -131,7 +131,7 @@ const TYPE_NAMES = {C: 'community', NTNC: 'non-transient non-community', NC: 'tr
 const cands = () => S.cands || (S.cands = new Set(store.get('swsCand', [])));
 function setCand(id, on){ const c = cands(); on ? c.add(id) : c.delete(id); store.set('swsCand', [...c]); }
 S.sys.forEach(s => { S.byId.set(s.id, s); s.mdw = MDW_RE.test(s.name); });
-const WL = i => { const r = S.wl[i], f = D && D.wl_depth_from && D.wl_depth_from[i]; return {i, source: r[0], id: r[1], name: r[2], lat: r[3], lon: r[4], depth: r[5], n: r[6], first: r[7], last: r[8], slope: r[9], cat: r[10], p: r[11],
+const WL = i => { const r = S.wl[i], f = D && D.wl_depth_from && D.wl_depth_from[i]; return {i, twins: r[12] || [], source: r[0], id: r[1], name: r[2], lat: r[3], lon: r[4], depth: r[5], n: r[6], first: r[7], last: r[8], slope: r[9], cat: r[10], p: r[11],
   depthFrom: f ? ((D.wl_depth_codes || {})[f] || f) : null, units: wlUnitCodes(i)}; };
 // a well's depth in words, with where it came from when not the water-level record itself (see tools/fill_wl_depths.py)
 const depthTxt = w => w.depth ? fmt(w.depth) + ' ft deep' + (w.depthFrom ? ' (from the ' + w.depthFrom + ')' : '') : 'depth unknown';
@@ -195,7 +195,7 @@ function depthNote(sys){
   if(tol > 0 && !Dp.length) out.push('None of the supply wells has a recorded depth, so nearby wells of any depth are offered.');
   else if(tol > 0){ const u = sys._nearUnkIn || 0;
     out.push(`By depth: within ${tol}% of a supply well's depth (${[...new Set(Dp.map(v => Math.round(v)))].sort((x, y) => x - y).map(v => fmt(v)).join(', ')} ft)${S.f.unk ? ', or of unknown depth' : ''}.${sys._nearOut ? ` ${sys._nearOut} well${sys._nearOut === 1 ? '' : 's'} of a different depth within ${r} mi ${sys._nearOut === 1 ? 'is' : 'are'} left out.` : ''}${u ? ` ${u} well${u === 1 ? '' : 's'} within ${r} mi ${u === 1 ? 'has' : 'have'} no depth in any source and ${u === 1 ? 'is' : 'are'} not counted (still in the chart list, marked).` : ''}`); }
-  return out.length ? `<p class="hint depth-note noprint">${out.join(' ')} <button type="button" class="linkbtn" data-goto="filters">Change in Filters</button></p>` : '';
+  return out.length ? `<p class="hint depth-note noprint">${out.join(' ')} <button type="button" class="linkbtn" data-goto="filters">Change in Data Filters</button></p>` : '';
 }
 // per-system figures for the list
 function derive(){
@@ -367,7 +367,9 @@ function dmChip(dm){
 const COLS = [
   {k: 'name', t: 'System', title: 'System name, county and size'},
   {k: 'pop', t: 'People', title: 'Population served (NMED)'},
-  {k: 'wells', t: 'Wells', title: 'Supply wells and springs (NMED) · how many are matched to an OSE well record'},
+  {k: 'wells', t: 'Supply wells', title: 'Supply wells and springs (NMED)'},
+  {k: 'ose', t: 'OSE matched', title: 'Supply wells matched to an OSE well record'},
+  {k: 'metered', t: 'Metered', title: 'Matched supply wells with metered pumping'},
   {k: 'pump', t: 'Pumped AF', title: 'Metered pumping in the last complete OSE year, acre-feet, matched wells only'},
   {k: 'chg', t: 'Pump chg', title: 'Pumping, mean of the last 3 complete years against the 3 before'},
   {k: 'mon', t: 'Monitoring', title: 'Supply well: one of the system\'s supply wells has water-level readings. Otherwise the distance to the nearest other well measured in or after the chosen year. None: no such well within the chosen distance.'},
@@ -377,7 +379,7 @@ const COLS = [
 ];
 function sortVal(s, k){
   switch(k){
-    case 'name': return s.name.toLowerCase(); case 'pop': return s.pop; case 'wells': return s.wells.length * 100 + s._nOse;
+    case 'name': return s.name.toLowerCase(); case 'pop': return s.pop; case 'wells': return s.wells.length; case 'ose': return s._nOse; case 'metered': return s._nPump;
     case 'pump': return s._pumpAf == null ? -1 : s._pumpAf; case 'chg': return s._pumpChg == null ? -1e9 : s._pumpChg;
     case 'mon': return s._mon === 'own' ? -1 : (s._nearest ? s._nearest[1] : 1e9); case 'trend': return s._trend == null ? -1e9 : s._trend;
     case 'dm': return s._dm == null ? -2 : s._dm;
@@ -444,13 +446,13 @@ function lvSource(s, i){
       : {t: 'own well', note: 'One of the system\'s own supply wells'}; }
   const o = s.near.find(x => x[0] === i), e = (s._near || []).find(x => x[0] === i);
   const why = !(s._depths || []).length ? 'None of the supply wells has a recorded depth, so the depth of this well could not be compared'
-    : !(S.f.depthTol > 0) ? 'Depth is not compared (the depth rule in Filters is set to any depth)'
-    : e && e[2] === 'unknown' ? 'This well\'s depth is not known ("Count nearby wells of unknown depth" is on), so it could not be compared' : '';
+    : !(S.f.depthTol > 0) ? 'Depth is not compared (the depth rule in Data Filters is set to any depth)'
+    : e && e[2] === 'unknown' ? 'This well\'s depth is not known ("Count nearby wells of unknown depth" is on in Data Filters), so it could not be compared' : '';
   return {t: 'nearby' + (o ? ' ' + dist(o[1]) : '') + (why ? ', depth ?' : ''), unk: !!why,
     note: 'A nearby well, not one of the system\'s own supply wells' + (why ? '. ' + why : '')};
 }
 // a water-level well tied to a supply well by location (within 5 m) or OSE well ID, whose recorded depth is far from the supply well's
-// (more than the depth rule in Filters, 30% unless changed): it may be another well at the same spot, or one record is wrong
+// (more than the depth rule in Data Filters, 30% unless changed): it may be another well at the same spot, or one record is wrong
 function ownDepthDiff(s, ow){
   const w = s.wells[ow[3]], sup = w && ((w._ose && w._ose.depth) || w.depth), wl = S.wl[ow[0]][5], tol = (S.f.depthTol > 0 ? S.f.depthTol : 30) / 100;
   return sup > 0 && wl > 0 && Math.abs(wl - sup) > tol * sup ? {sup, wl} : null;
@@ -487,7 +489,7 @@ function renderList(){
     return `<tr data-id="${esc(s.id)}" tabindex="0" class="${S.sel === s.id ? 'cur' : ''}">
       <td class="nm">${cands().has(s.id) ? '<span class="star" title="Candidate">★</span> ' : ''}${esc(s.name)}<small>${esc(s.county)} · ${s.size}${s.type !== 'C' ? ' · ' + (TYPE_NAMES[s.type] || s.type) : ''}${s.mdw && !S.f.mdw ? ' · mutual domestic' : ''}${TM.has(s.id) && S.f.kind !== 'tm' ? ' · Thornburg Monitoring' : ''}</small></td>
       <td>${fmt(s.pop)}</td>
-      <td title="${s.wells.length} supply wells and springs (NMED), ${s._nOse} matched to an OSE well record, ${s._nPump} with metered pumping">${s.wells.length}<span style="color:var(--muted)"> · ${s._nOse}</span></td>
+      <td title="${s.wells.length} supply wells and springs (NMED)">${s.wells.length}</td><td title="${s._nOse} of ${s.wells.length} matched to an OSE well record">${s._nOse}</td><td title="${s._nPump} of ${s.wells.length} with metered pumping">${s._nPump}</td>
       <td title="${s._pumpLast ? esc(['OSE year ' + s._pumpLast + ', ' + s._nPump + ' of ' + s.wells.length + ' supply wells metered; flagged meter readings left out', ...s._pumpFlags].join('\n')) : 'No metered pumping found'}">${s._pumpAf == null ? '–' : `${s._pumpFlags.length ? '<span class="pflag" aria-label="pumping data checks">⚠</span> ' : ''}${fmt(s._pumpAf, s._pumpAf < 10 ? 1 : 0)} <small class="yr${s._pumpLast < new Date().getFullYear() - PUMP_CHECK.staleYears ? ' old' : ''}">${s._pumpLast}</small>`}</td>
       <td class="${chg > 10 ? 'up' : chg < -10 ? 'down' : ''}" title="${esc(s._pumpChgWhy)}">${s._pumpChgOdd && s._pumpChgOdd.length && chg != null ? '<span class="pflag" aria-label="includes an unusual year">⚠</span> ' : ''}${chg == null ? '–' : (chg > 0 ? '+' : '') + fmt(chg || 0) + '%'}</td>
       <td>${monCell(s)}</td>
@@ -608,29 +610,128 @@ function finishDraw(){
   setArea({k: 'draw', name: pts.length + ' points', rings: [ring]});
 }
 // an uploaded boundary: GeoJSON (Polygon, MultiPolygon, features of them) or KML polygons, in longitude/latitude
-async function loadBoundary(file){
-  if(/\.kmz$/i.test(file.name)) throw new Error('KMZ files are zipped; save the boundary as KML (in Google Earth: Save Place As, .kml)');
-  const txt = await file.text(); let rings = [];
-  if(/\.kml$/i.test(file.name) || /^\s*</.test(txt)){
-    const doc = new DOMParser().parseFromString(txt, 'text/xml');
-    doc.querySelectorAll('Polygon coordinates').forEach(c => { const r = c.textContent.trim().split(/\s+/).map(s => s.split(',').map(Number)).filter(q => isFinite(q[0]) && isFinite(q[1])).map(q => [q[0], q[1]]); if(r.length >= 3) rings.push(r); });
-  } else {
-    const g = JSON.parse(txt), add = geom => { if(!geom) return;
+// ---- reading a boundary file: KML, KMZ, GeoJSON, shapefile (.zip, or .shp with .prj), CSV, WKT, GPX ---------------------------
+// Polygons only. Coordinates may be longitude/latitude, or projected in a Transverse Mercator system (UTM, NM State Plane), which
+// is converted using the .prj (shapefile) or the GeoJSON "crs".
+async function unzipFiles(buf){
+  const dv = new DataView(buf), u8 = new Uint8Array(buf), out = {};
+  let e = buf.byteLength - 22; while(e >= 0 && dv.getUint32(e, true) !== 0x06054b50) e--;
+  if(e < 0) throw new Error('it is not a readable zip file');
+  let p = dv.getUint32(e + 16, true); const n = dv.getUint16(e + 10, true), dec = new TextDecoder();
+  for(let k = 0; k < n; k++){
+    const method = dv.getUint16(p + 10, true), size = dv.getUint32(p + 20, true), nl = dv.getUint16(p + 28, true), xl = dv.getUint16(p + 30, true), cl = dv.getUint16(p + 32, true), lho = dv.getUint32(p + 42, true);
+    const name = dec.decode(u8.subarray(p + 46, p + 46 + nl)); p += 46 + nl + xl + cl;
+    const start = lho + 30 + dv.getUint16(lho + 26, true) + dv.getUint16(lho + 28, true), data = u8.subarray(start, start + size);
+    out[name] = async () => { if(method === 0) return data; if(method !== 8) throw new Error('its zip compression is not supported');
+      return new Uint8Array(await new Response(new Blob([data]).stream().pipeThrough(new DecompressionStream('deflate-raw'))).arrayBuffer()); };
+  }
+  return out;
+}
+function shpRings(buf){
+  const dv = new DataView(buf), rings = [];
+  if(buf.byteLength < 100 || dv.getInt32(0) !== 9994) throw new Error('the .shp file is not a shapefile');
+  for(let p = 100; p + 12 <= buf.byteLength;){
+    const len = dv.getInt32(p + 4) * 2, t = dv.getInt32(p + 8, true);
+    if(t === 5 || t === 15 || t === 25){
+      const np = dv.getInt32(p + 44, true), npt = dv.getInt32(p + 48, true), pts = p + 52 + np * 4, parts = [];
+      for(let i = 0; i < np; i++) parts.push(dv.getInt32(p + 52 + i * 4, true)); parts.push(npt);
+      for(let i = 0; i < np; i++){ const r = []; for(let j = parts[i]; j < parts[i + 1]; j++) r.push([dv.getFloat64(pts + j * 16, true), dv.getFloat64(pts + j * 16 + 8, true)]); if(r.length >= 3) rings.push(r); }
+    } else if(t !== 0) throw new Error('the shapefile holds ' + ({1: 'points', 3: 'lines', 8: 'points', 11: 'points', 13: 'lines', 21: 'points', 23: 'lines'}[t] || 'shapes of type ' + t) + ', not polygons');
+    p += 8 + len;
+  }
+  return rings;
+}
+// Transverse Mercator parameters: from a .prj (WKT), or from an EPSG code for the systems used in New Mexico
+const TM_EPSG = {26912: [-111, 0, .9996, 500000, 0, 1], 32612: [-111, 0, .9996, 500000, 0, 1], 6341: [-111, 0, .9996, 500000, 0, 1],
+  26913: [-105, 0, .9996, 500000, 0, 1], 32613: [-105, 0, .9996, 500000, 0, 1], 6342: [-105, 0, .9996, 500000, 0, 1],
+  32112: [-104 - 1 / 3, 31, .999909091, 165000, 0, 1], 32113: [-106.25, 31, .9999, 500000, 0, 1], 32114: [-107 - 5 / 6, 31, .999916667, 830000, 0, 1],
+  2257: [-104 - 1 / 3, 31, .999909091, 541337.5, 0, 0.3048006096012192], 2258: [-106.25, 31, .9999, 1640416.667, 0, 0.3048006096012192], 2259: [-107 - 5 / 6, 31, .999916667, 2723091.667, 0, 0.3048006096012192]};
+function tmFromPrj(prj){
+  if(!/PROJCS/i.test(prj)) return null;
+  if(!/Transverse_Mercator/i.test(prj)) throw new Error('it is projected in ' + ((prj.match(/PROJECTION\["([^"]+)"/i) || [])[1] || 'a projection') + ', which the page can\'t convert; save it as longitude/latitude (WGS 84), UTM or NM State Plane');
+  const par = k => { const m = prj.match(new RegExp('PARAMETER\\["' + k + '",\\s*([-\\d.eE+]+)', 'i')); return m ? +m[1] : 0; };
+  const sph = prj.match(/SPHEROID\["[^"]*",\s*([\d.]+),\s*([\d.]+)/i), unit = [...prj.matchAll(/UNIT\["[^"]*",\s*([\d.eE+-]+)/gi)].pop();
+  return {lon0: par('Central_Meridian') || par('longitude_of_center'), lat0: par('Latitude_Of_Origin'), k0: par('Scale_Factor') || 1, fe: par('False_Easting'), fn: par('False_Northing'),
+    unit: unit ? +unit[1] : 1, a: sph ? +sph[1] : 6378137, f: sph && +sph[2] ? 1 / +sph[2] : 1 / 298.257222101};
+}
+const tmEpsg = c => { const t = TM_EPSG[c]; return t ? {lon0: t[0], lat0: t[1], k0: t[2], fe: t[3], fn: t[4], unit: t[5], a: 6378137, f: 1 / 298.257222101} : null; };
+// inverse Transverse Mercator (Snyder, USGS PP 1395, eq. 8-12 ff.)
+function tmInverse(x, y, P){
+  const a = P.a, e2 = 2 * P.f - P.f * P.f, ep2 = e2 / (1 - e2), rad = Math.PI / 180, k0 = P.k0;
+  const Mf = ph => a * ((1 - e2 / 4 - 3 * e2 * e2 / 64 - 5 * e2 ** 3 / 256) * ph - (3 * e2 / 8 + 3 * e2 * e2 / 32 + 45 * e2 ** 3 / 1024) * Math.sin(2 * ph) + (15 * e2 * e2 / 256 + 45 * e2 ** 3 / 1024) * Math.sin(4 * ph) - (35 * e2 ** 3 / 3072) * Math.sin(6 * ph));
+  const X = (x - P.fe) * P.unit, M = Mf(P.lat0 * rad) + (y - P.fn) * P.unit / k0;
+  const mu = M / (a * (1 - e2 / 4 - 3 * e2 * e2 / 64 - 5 * e2 ** 3 / 256)), e1 = (1 - Math.sqrt(1 - e2)) / (1 + Math.sqrt(1 - e2));
+  const p1 = mu + (3 * e1 / 2 - 27 * e1 ** 3 / 32) * Math.sin(2 * mu) + (21 * e1 * e1 / 16 - 55 * e1 ** 4 / 32) * Math.sin(4 * mu) + (151 * e1 ** 3 / 96) * Math.sin(6 * mu) + (1097 * e1 ** 4 / 512) * Math.sin(8 * mu);
+  const C1 = ep2 * Math.cos(p1) ** 2, T1 = Math.tan(p1) ** 2, s = Math.sin(p1), N1 = a / Math.sqrt(1 - e2 * s * s), R1 = a * (1 - e2) / (1 - e2 * s * s) ** 1.5, D = X / (N1 * k0);
+  const lat = p1 - (N1 * Math.tan(p1) / R1) * (D * D / 2 - (5 + 3 * T1 + 10 * C1 - 4 * C1 * C1 - 9 * ep2) * D ** 4 / 24 + (61 + 90 * T1 + 298 * C1 + 45 * T1 * T1 - 252 * ep2 - 3 * C1 * C1) * D ** 6 / 720);
+  const lon = P.lon0 * rad + (D - (1 + 2 * T1 + C1) * D ** 3 / 6 + (5 - 2 * C1 + 28 * T1 - 3 * C1 * C1 + 8 * ep2 + 24 * T1 * T1) * D ** 5 / 120) / Math.cos(p1);
+  return [lon / rad, lat / rad];
+}
+const wktRings = t => [...String(t).matchAll(/\(([^()]+)\)/g)].map(m => m[1].split(',').map(q => q.trim().split(/\s+/).map(Number)).filter(q => isFinite(q[0]) && isFinite(q[1])).map(q => [q[0], q[1]])).filter(r => r.length >= 3);
+function csvRows(txt){
+  const rows = [], re = /("([^"]|"")*"|[^,\r\n]*)(,|\r?\n|$)/g; let row = [], m;
+  while((m = re.exec(txt)) && m[0] !== ''){ row.push(m[1].replace(/^"|"$/g, '').replace(/""/g, '"')); if(m[3] !== ','){ rows.push(row); row = []; } }
+  return rows.filter(r => r.some(c => c.trim() !== ''));
+}
+function csvRings(txt){
+  const R = csvRows(txt); if(R.length < 2) throw new Error('the CSV has no rows');
+  const h = R[0].map(c => c.trim().toLowerCase()), col = names => h.findIndex(c => names.includes(c));
+  const w = col(['wkt', 'geometry', 'geom', 'the_geom', 'shape', 'polygon']);
+  if(w >= 0 && R.slice(1).some(r => /POLYGON/i.test(r[w] || ''))) return R.slice(1).flatMap(r => wktRings(r[w] || ''));
+  const x = col(['lon', 'long', 'longitude', 'lng', 'x', 'easting', 'point_x']), y = col(['lat', 'latitude', 'y', 'northing', 'point_y']);
+  if(x < 0 || y < 0) throw new Error('the CSV needs longitude and latitude columns (lon/lat, longitude/latitude or x/y), or a WKT column');
+  const g = col(['part', 'ring', 'polygon_id', 'shape_id', 'id', 'name', 'group']), by = new Map();
+  R.slice(1).forEach(r => { const q = [+r[x], +r[y]]; if(!isFinite(q[0]) || !isFinite(q[1]) || r[x] === '' || r[y] === '') return; const k = g >= 0 ? r[g] : ''; if(!by.has(k)) by.set(k, []); by.get(k).push(q); });
+  return [...by.values()].filter(r => r.length >= 3);
+}
+async function loadBoundary(fileList){
+  const files = [...fileList], ext = f => (f.name.match(/\.([^.]+)$/) || [, ''])[1].toLowerCase();
+  const name = files.map(f => f.name).join(' + ');
+  let rings = [], prj = null, tm = null;
+  const fromXml = txt => { const doc = new DOMParser().parseFromString(txt, 'text/xml');
+    doc.querySelectorAll('Polygon coordinates, coordinates').forEach(c => { if(!c.closest('Polygon')) return; const r = c.textContent.trim().split(/\s+/).map(s => s.split(',').map(Number)).filter(q => isFinite(q[0]) && isFinite(q[1])).map(q => [q[0], q[1]]); if(r.length >= 3) rings.push(r); });
+    [['trk', 'trkpt'], ['rte', 'rtept']].forEach(([a, b]) => doc.querySelectorAll(a).forEach(t => { const r = [...t.querySelectorAll(b)].map(p => [+p.getAttribute('lon'), +p.getAttribute('lat')]); if(r.length >= 3) rings.push(r); })); };
+  const fromJson = txt => { const g = JSON.parse(txt), add = geom => { if(!geom) return;
       if(geom.type === 'Polygon') geom.coordinates.forEach(r => rings.push(r));
       else if(geom.type === 'MultiPolygon') geom.coordinates.forEach(pl => pl.forEach(r => rings.push(r)));
       else if(geom.type === 'GeometryCollection') (geom.geometries || []).forEach(add); };
     (g.type === 'FeatureCollection' ? (g.features || []).map(f => f.geometry) : g.type === 'Feature' ? [g.geometry] : [g]).forEach(add);
+    const c = g.crs && g.crs.properties && String(g.crs.properties.name || ''), code = c && +(c.match(/(\d{4,5})\s*$/) || [])[1];
+    if(code && code !== 4326 && code !== 4269 && code !== 4283) tm = tmEpsg(code) || (() => { throw new Error('its coordinates are in EPSG:' + code + ', which the page can\'t convert; save it as longitude/latitude (WGS 84)'); })(); };
+  const byText = (txt, e) => { if(e === 'kml' || e === 'gpx' || /^\s*</.test(txt)) fromXml(txt); else if(e === 'csv') rings.push(...csvRings(txt));
+    else if(e === 'wkt' || e === 'txt' || /^\s*(MULTI)?POLYGON/i.test(txt)) rings.push(...wktRings(txt)); else fromJson(txt); };
+  const zip = files.find(f => ['zip', 'kmz'].includes(ext(f)));
+  if(zip){
+    const z = await unzipFiles(await zip.arrayBuffer()), names = Object.keys(z), pick = re => names.find(n => re.test(n) && !/^__MACOSX\//.test(n));
+    const kml = pick(/\.kml$/i), shp = pick(/\.shp$/i), gj = pick(/\.(geo)?json$/i), csv = pick(/\.csv$/i);
+    if(kml) fromXml(new TextDecoder().decode(await z[kml]()));
+    else if(shp){ rings = shpRings((await z[shp]()).slice().buffer); const p = pick(new RegExp(shp.replace(/\.shp$/i, '').replace(/[.*+?^${}()|[\]\\]/g, '\\$&') + '\\.prj$', 'i')) || pick(/\.prj$/i); if(p) prj = new TextDecoder().decode(await z[p]()); }
+    else if(gj) fromJson(new TextDecoder().decode(await z[gj]()));
+    else if(csv) rings.push(...csvRings(new TextDecoder().decode(await z[csv]())));
+    else throw new Error('no KML, shapefile, GeoJSON or CSV inside it');
+  } else if(files.some(f => ext(f) === 'shp')){
+    rings = shpRings(await files.find(f => ext(f) === 'shp').arrayBuffer());
+    const p = files.find(f => ext(f) === 'prj'); if(p) prj = await p.text();
+  } else {
+    const f = files.find(f => !['prj', 'dbf', 'shx', 'cpg'].includes(ext(f)));
+    if(!f) throw new Error('choose the .shp file too (with its .prj), or the zipped shapefile');
+    byText(await f.text(), ext(f));
   }
   if(!rings.length) throw new Error('no polygons found in it');
-  if(rings.some(r => r.some(q => Math.abs(q[0]) > 180 || Math.abs(q[1]) > 90))) throw new Error('its coordinates are not longitude/latitude (WGS 84)');
+  if(prj) tm = tmFromPrj(prj) || tm;
+  const off = rings.some(r => r.some(q => Math.abs(q[0]) > 180 || Math.abs(q[1]) > 90));
+  if(tm) rings = rings.map(r => r.map(q => tmInverse(q[0], q[1], tm)));
+  else if(off) throw new Error('its coordinates are projected and there is no .prj to say how; include the .prj (or the zipped shapefile), or save it as longitude/latitude');
+  if(rings.some(r => r.some(q => !isFinite(q[0]) || !isFinite(q[1]) || Math.abs(q[0]) > 180 || Math.abs(q[1]) > 90))) throw new Error('its coordinates could not be read as longitude/latitude');
   rings = rings.map(r => r.map(q => [+(+q[0]).toFixed(5), +(+q[1]).toFixed(5)]));
-  setArea({k: 'file', name: file.name, rings});
+  setArea({k: 'file', name, rings});
+  return name;
 }
 
 const LAYERS = [   // reference layers in the legend; state in S.f.lay
   {k: 'all', t: 'All public water systems', tip: 'Every system, not only those listed; click any of them for its page'},
   {k: 'areas', t: 'Service areas (OSE)', tip: 'The State Engineer\'s outlines of public water system service areas'},
-  {k: 'wells', t: 'Wells with water levels near the systems listed', tip: 'Every well with water-level readings in the NM Unified Water Data API within the distance chosen in Filters of a listed system\'s supply wells; it follows that distance'},
+  {k: 'wells', t: 'Wells with water levels near the systems listed', tip: 'Every well with water-level readings in the NM Unified Water Data API within the distance chosen in Data Filters of a listed system\'s supply wells; it follows that distance'},
   {k: 'dm', t: 'Drought Monitor this week', tip: 'U.S. Drought Monitor, the current week'}
 ];   // county and HUC-8 outlines are switched on in Area & search
 function setTiles(){
@@ -736,7 +837,7 @@ function renderWellsLayer(){
   g.clearLayers(); let n = 0;
   keep.forEach(i => { const r = S.wl[i], recent = lastYr(i) >= S.f.since; n += recent;
     const mk = new TriMarker([r[3], r[4]], recent ? {radius: 3.4, color: MAPC.edge, weight: .6, fillColor: MAPC.near, fillOpacity: .9} : {radius: 2.6, stroke: false, fillColor: MAPC.old, fillOpacity: .7});
-    mk.bindTooltip(`<b>${esc(r[2])}</b> · ${esc(r[0])}<br>Water levels ${r[7].slice(0, 4)}–${r[8].slice(0, 4)}, ${r[6]} readings`); mk.addTo(g); });
+    mk.bindTooltip(`<b>${esc(r[2])}</b> · ${esc(r[0])}${r[12] ? '<br>Also recorded as ' + r[12].map(t => esc(t[0] + ' ' + t[2])).join(', ') + ' (one well)' : ''}<br>Water levels ${r[7].slice(0, 4)}–${r[8].slice(0, 4)}, ${r[6]} readings`); mk.addTo(g); });
   if(el) el.textContent = ` (${keep.size.toLocaleString()} within ${S.f.radius} mi; ${n.toLocaleString()} measured since ${S.f.since})`;
 }
 function renderMapSystems(){
@@ -850,19 +951,27 @@ function readingsOf(i){
   if(!S.readingsP.has(i)){ const p = loadReadings(i); S.readingsP.set(i, p); p.catch(() => S.readingsP.delete(i)); }
   return S.readingsP.get(i);
 }
+// a well recorded under more than one source (merged by the build: within 10 m, same depth) is read from every record; a reading that
+// two sources both carry (same day, same value) is kept once
 async function loadReadings(i){
-  const w = WL(i), out = [];
+  const w = WL(i), recs = [[w.source, w.id], ...w.twins.map(t => [t[0], t[1]])];
+  const all = (await Promise.all(recs.map(([src, id]) => loadRecord(src, id)))).flat();
+  all.sort((a, b) => a.d < b.d ? -1 : a.d > b.d ? 1 : 0);
+  const day = new Map(), out = all.filter(r => { const L = day.get(r.d) || []; if(L.some(o => o.s !== r.s && Math.abs(o.v - r.v) <= 0.05)) return false; L.push(r); day.set(r.d, L); return true; });   // only across sources
+  markPumped(out); return out;
+}
+async function loadRecord(source, id){
+  const w = {source, id}, out = [];
   for(let off = 0; ; off += 10000){
     const p = new URLSearchParams({f: 'json', source: w.source, id: w.id, limit: 10000, offset: off, skipGeometry: 'true', properties: 'date_measured,parameter_value,parameter_name,qualifier,approval_status_normalized'});
     const j = await (await fetchT(`${API}/nm_waterlevels_timeseries/items?${p}`)).json();
     (j.features || []).forEach(f => { const q = f.properties, raw = q.parameter_value, v = +raw, d = String(q.date_measured || '').slice(0, 10);
       // as tools/build_levels.py: depth to water only, a real number (an empty value is not 0 ft), and a plausible depth
       if(raw == null || raw === '' || (q.parameter_name != null && q.parameter_name !== 'depth_to_water_below_ground_surface')) return;
-      if(isFinite(v) && v >= -50 && v <= 3000 && /^\d{4}-\d\d-\d\d$/.test(d)) out.push({d, v, q: q.qualifier || '', a: q.approval_status_normalized || ''}); });
+      if(isFinite(v) && v >= -50 && v <= 3000 && /^\d{4}-\d\d-\d\d$/.test(d)) out.push({d, v, q: q.qualifier || '', a: q.approval_status_normalized || '', s: source}); });
     if((j.features || []).length < 10000) break;
   }
-  out.sort((a, b) => a.d < b.d ? -1 : a.d > b.d ? 1 : 0);
-  markPumped(out); return out;
+  return out;
 }
 // pumping-affected readings: a pumping / affected qualifier, or more than PUMP_FT ft (and 4 robust SDs) below the median of the
 // well's winter readings (Nov-Mar) in the five years around it
@@ -1091,7 +1200,7 @@ function renderDetail(){
   <div class="card">
     <h3>Water levels and drought triggers<span class="spacer"></span><button class="btn mini noprint" data-png="lv-canvas" title="Save the chart as an image">PNG</button></h3>
     ${refs.length ? `<div class="refpick noprint"><label for="lv-ref">Well to chart</label><select id="lv-ref">${refOpts}</select>
-      ${wNow ? `<span class="ref-info"><span class="tag ${refNow.own ? 'own' : 'near'}">${refNow.own ? 'supply well' : 'nearby'}</span> ${esc(wNow.source)} · ${refNow.own ? esc(refNow.how) : dist(refNow.d) + ' away'} · ${esc(depthTxt(wNow))}${wNow.units.length ? ' · ' + esc(unitTxt(wNow.units)) : ''}${!refNow.own && DEPTH_WORD[refNow.sim] && refNow.sim !== 'unknown' ? ' · ' + DEPTH_WORD[refNow.sim] : ''} · ${fmt(wNow.n)} readings${dNow ? ` · <b class="up">recorded ${fmt(dNow.wl)} ft deep, the supply well ${fmt(dNow.sup)} ft: check they are the same well</b>` : ''}</span>` : ''}</div>` : ''}
+      ${wNow ? `<span class="ref-info"><span class="tag ${refNow.own ? 'own' : 'near'}">${refNow.own ? 'supply well' : 'nearby'}</span> ${esc(wNow.source)} · ${refNow.own ? esc(refNow.how) : dist(refNow.d) + ' away'} · ${esc(depthTxt(wNow))}${wNow.units.length ? ' · ' + esc(unitTxt(wNow.units)) : ''}${!refNow.own && DEPTH_WORD[refNow.sim] && refNow.sim !== 'unknown' ? ' · ' + DEPTH_WORD[refNow.sim] : ''} · ${fmt(wNow.n)} readings${wNow.twins.length ? ` · <b title="Records within 10 m of the same depth are one well">one well, ${wNow.twins.length + 1} records: ${esc(wNow.source)} ${esc(wNow.name)}${wNow.twins.map(t => `, ${esc(t[0])} ${esc(t[2])} (${fmt(t[3])})`).join('')}</b>` : ''}${dNow ? ` · <b class="up">recorded ${fmt(dNow.wl)} ft deep, the supply well ${fmt(dNow.sup)} ft: check they are the same well</b>` : ''}</span>` : ''}</div>` : ''}
     ${alsoHtml}
     ${depthNote(sys)}
     <div class="tools noprint">
@@ -2293,7 +2402,8 @@ function startUp(){
   const h8 = fillAreaOptions();
   ['county', 'huc8', 'huc10'].forEach(k => $('a-' + k).addEventListener('change', e => setArea(e.target.value ? {k, v: e.target.value} : null)));
   $('btn-draw').addEventListener('click', startDraw); $('draw-finish').addEventListener('click', finishDraw); $('draw-cancel').addEventListener('click', endDraw);
-  $('a-file').addEventListener('change', e => { const f = e.target.files[0]; e.target.value = ''; if(f) loadBoundary(f).then(() => toast('Area: ' + f.name), err => toast('Could not use ' + f.name + ': ' + (err.message || err))); });
+  $('a-file').addEventListener('change', e => { const fs = [...e.target.files]; e.target.value = ''; if(!fs.length) return; const nm = fs.map(f => f.name).join(' + ');
+    loadBoundary(fs).then(() => toast('Area: ' + nm), err => toast('Could not use ' + nm + ': ' + (err.message || err))); });
   $('area-now').addEventListener('click', e => { if(e.target.id === 'area-clear') setArea(null); if(e.target.id === 'area-zoom'){ zoomArea(); mview('map'); } });
   $('side-sum').addEventListener('click', e => { if(e.target.id === 'sum-open'){ setTab('list'); mview('panel'); } if(e.target.id === 'sum-reset') resetChoices(); });
   // the two resets: what is chosen (area, search and filters) and what the map shows (layers, basemap, view)
