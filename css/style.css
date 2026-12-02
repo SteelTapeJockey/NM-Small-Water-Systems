@@ -595,3 +595,12 @@ table.sumt tr.tot td{font-weight:700; color:var(--ink-1); border-top:2px solid v
     background:var(--surface-2, var(--surface-1)); border-top:1px solid var(--border); box-shadow:0 -3px 8px rgba(0,0,0,.12);}
   #panel .dpane[data-pane="list"] .list-foot .btn{flex:0 0 auto; font-size:12px; padding:7px 10px; white-space:nowrap; min-height:36px;}
 }
+
+/* the two left-panel tabs read as two big buttons: Area Filter and Data Filters */
+#side .dtabs{padding:8px 8px 0;}
+#side .dtablist{gap:6px; flex:1 1 auto;}
+#side .dtab{flex:1 1 0; border:1px solid var(--border); border-bottom:3px solid var(--border); border-radius:8px 8px 0 0; background:var(--surface-2); color:var(--ink-2); font-size:14px; padding:9px 8px 8px;}
+#side .dtab:hover{color:var(--ink-1);}
+#side .dtab.active{background:var(--accent); color:#fff; border-color:var(--accent);}
+#side .dtab.active .tab-badge{color:#fff;}
+:root[data-theme="dark"] #side .dtab.active, :root[data-theme="dark"] #side .dtab.active .tab-badge{color:#0d130c;}

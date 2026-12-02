@@ -67,7 +67,10 @@ The data file is a script rather than `.json` so the page also works when opened
 - **One well, several records (Dec 1):** water-level records within 10 m whose recorded depths agree within 10% are one well
   (`merge_twins` in `tools/build_water_systems.py`; `TWIN_M`, `TWIN_DEPTH`): counted once, charted with every record's readings
   (same-day duplicates kept once), and named together on the chart-well line. 324 records were merged into 295 wells near the
-  systems. Records of unknown depth are never merged.
+  systems. Then `tools/merge_wells.py` (run by the build after the yearly levels) joins records of
+  unknown depth whose yearly water levels agree (2+ years in common, median difference ≤ 1 ft, none over 5 ft) or whose names are the
+  same, and records whose depth was filled in later: 21,300 → 20,967 wells (by depth 67, by water levels 253, by name 13); 657
+  records now sit in 584 merged wells. Records whose recorded depths differ are never merged.
 - **Left panel (Dec 1):** the tabs are **Area Filter** (draw, county, HUC-10, your own boundary) and **Data Filters** (search and
   everything else). HUC-8 is set aside for now (hidden; the code stays). Boundary files: KML, KMZ, GeoJSON (also with a UTM or NM State
   Plane "crs"), shapefile (.zip, or .shp with .prj), CSV (lon/lat columns, grouped by an id/name/part column, or a WKT column), WKT

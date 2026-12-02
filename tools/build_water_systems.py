@@ -374,6 +374,13 @@ def main():
         build_levels.run(os.path.join(here, '..'))
     except Exception as e:
         print('  yearly water levels failed:', e, '- run python tools/build_levels.py later; until then the Summary tab has no water levels', file=sys.stderr)
+        return
+    # then records of one well whose depth was unknown at the first merge: by filled depth, agreeing water levels or the same name
+    import merge_wells
+    try:
+        merge_wells.run(os.path.join(here, '..'))
+    except Exception as e:
+        print('  merging wells by water levels failed:', e, '- run python tools/merge_wells.py later', file=sys.stderr)
 
 
 def counts(D):
