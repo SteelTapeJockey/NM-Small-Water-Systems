@@ -6,7 +6,7 @@ the hydrograph and the Drought Monitor line in the status.
     python tools/build_drought.py --seed DIR      start the HUC-10 history from the Drought vs Groundwater dashboard's files
                                                   (DIR is its site folder, holding assets/usdm-data.js and usdm-huc10.js)
 
-It runs by itself every Thursday on GitHub (.github/workflows/drought.yml), after the Drought Monitor's Thursday release, and
+It runs by itself every Friday on GitHub (.github/workflows/drought.yml), the day after the Drought Monitor's Thursday release, and
 commits the new file only when there is a new week, so nobody has to update it by hand. It needs `pip install shapely pyproj`.
 
 Where the figures come from (all public, no key):

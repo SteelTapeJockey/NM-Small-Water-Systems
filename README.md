@@ -35,7 +35,7 @@ Keep the folder structure as it is. `index.html` loads the other files by their 
 | `tools/fill_geology.py` | Adds the geologic unit (aquifer) of water-level and supply wells from NMBGMR and USGS records, with the USGS names (run by the full build; also on its own) | no |
 | `data/unit-families.js` | Geologic units that count as one aquifer when matching nearby wells (edited by hand; now: basin fill) | yes |
 | `tools/fill_wl_depths.py` | Fills the depths of water-level wells that the water-level summary leaves blank, from five other sources (run by the full build; also on its own) | no |
-| `data/usdm.js`, `tools/build_drought.py`, `.github/workflows/drought.yml` | The weekly Drought Monitor history since 2000 for New Mexico, its counties and the systems' HUC-10s; refreshed every Thursday by the GitHub workflow | no (automatic) |
+| `data/usdm.js`, `tools/build_drought.py`, `.github/workflows/drought.yml` | The weekly Drought Monitor history since 2000 for New Mexico, its counties and the systems' HUC-10s; refreshed every Friday by the GitHub workflow | no (automatic) |
 
 The data file is a script rather than `.json` so the page also works when opened straight from disk.
 
@@ -245,8 +245,8 @@ reads are all public. The meter harvest itself has to run on your own computer, 
 
 `data/usdm.js` holds the U.S. Drought Monitor's weekly history since 2000 for New Mexico, each county and the HUC-10s the systems
 sit in (the Drought Monitor card on the Drought tab, the drought weeks shaded on the hydrograph, and the Drought Monitor line in the
-status). `.github/workflows/drought.yml` runs `python tools/build_drought.py` on GitHub once a week, every Thursday at 11:37 am
-Mountain (12:37 pm in summer; after the Drought Monitor's Thursday morning release), and commits the file (and its new `?v=` in `index.html`) only when there is a new week.
+status). `.github/workflows/drought.yml` runs `python tools/build_drought.py` on GitHub once a week, every Friday at 11:37 am
+Mountain (12:37 pm in summer; the day after the Drought Monitor's Thursday release), and commits the file (and its new `?v=` in `index.html`) only when there is a new week.
 Nothing to do by hand. To run it now: the repository's **Actions** tab, **Drought Monitor weekly update**, **Run workflow**. If
 GitHub ever pauses the schedule (it does after 60 days without activity in a repository), the same page has an **Enable workflow**
 button.

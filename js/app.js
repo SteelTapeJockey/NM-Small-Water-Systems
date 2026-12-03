@@ -1254,7 +1254,7 @@ function renderDetail(){
     <div class="find" id="dm-find"></div>
     <div class="chartbox short"><canvas id="dm-canvas"></canvas></div>
     <details class="how noprint"><summary>How to read this, how it's made, and its limits</summary>
-      <p>Share of the area in each category every week since 2000 (D0 abnormally dry to D4 exceptional drought; each band includes the worse ones). County and state figures are the Drought Monitor's own; HUC-10 figures are measured from its weekly maps over the New Mexico part of each HUC-10 (through 2026-10-27 by the Drought vs Groundwater Level Dashboard on a 450 m grid, since then by this tool on the map polygons; the two agree within a few points). The history is stored with this tool and updated every Thursday after the Drought Monitor's release; the current week on the map and in the list is fetched live.</p>
+      <p>Share of the area in each category every week since 2000 (D0 abnormally dry to D4 exceptional drought; each band includes the worse ones). County and state figures are the Drought Monitor's own; HUC-10 figures are measured from its weekly maps over the New Mexico part of each HUC-10 (through 2026-10-27 by the Drought vs Groundwater Level Dashboard on a 450 m grid, since then by this tool on the map polygons; the two agree within a few points). The history is stored with this tool and updated every Friday, the day after the Drought Monitor's Thursday release; the current week on the map and in the list is fetched live.</p>
       <ul><li>Counties match local hazard-mitigation plans; the HUC-10 is closer to the system's own watershed.</li>
       <li>The Drought Monitor blends precipitation, soil moisture, streamflow and impacts; it is not a groundwater measure. Deep aquifers can lag it by years, which the precipitation comparison above helps to judge.</li></ul>
       <p>The U.S. Drought Monitor is jointly produced by the National Drought Mitigation Center at the University of Nebraska-Lincoln, the United States Department of Agriculture, and the National Oceanic and Atmospheric Administration.</p>
@@ -1812,7 +1812,7 @@ function applyProjectDecisions(){
   if(n) setTimeout(() => toast(`${n} project decision${n === 1 ? '' : 's'} taken in from data/project-decisions.js`), 800);
 }
 
-// ---- Drought Monitor history: data/usdm.js (tools/build_drought.py, refreshed every Thursday by .github/workflows/drought.yml).
+// ---- Drought Monitor history: data/usdm.js (tools/build_drought.py, refreshed every Friday by .github/workflows/drought.yml).
 // It drives the Drought Monitor card, the drought-week shading on the hydrograph and the status line. With no data/usdm.js (or no
 // pako), none of it shows. --
 const USDM = (() => { try{
