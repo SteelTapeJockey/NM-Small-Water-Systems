@@ -1,0 +1,36 @@
+# Keeps data/usdm.js (the U.S. Drought Monitor history the page shows) up to date. The Drought Monitor publishes each Thursday
+# morning (Eastern); this runs once a week, every Friday at 18:37 UTC (11:37 am MST, 12:37 pm MDT), the day after the release, and
+# commits only when there is a new week. Run it by hand from the Actions tab: "Drought Monitor weekly update" > "Run workflow".
+name: Drought Monitor weekly update
+
+on:
+  schedule:
+    - cron: '37 18 * * 5'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: drought
+  cancel-in-progress: false
+
+jobs:
+  update:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: pip install shapely pyproj
+      - run: python tools/build_drought.py
+      - name: Commit the new week
+        run: |
+          if git diff --quiet -- data/usdm.js; then echo "No new week"; exit 0; fi
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add data/usdm.js index.html
+          git commit -m "Drought Monitor history: weekly update"
+          git push
