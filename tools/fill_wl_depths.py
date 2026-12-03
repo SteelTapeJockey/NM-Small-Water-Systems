@@ -27,7 +27,9 @@ Run by build_water_systems.py, or on its own on the current data file (it change
 """
 import json, math, os, sys, time, urllib.parse, urllib.request
 
-WEAVER = 'https://die-pygeoapi-95715287188.us-central1.run.app/collections'
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import nm_water_methods as NMW   # the rules shared by every NM water app
+WEAVER = NMW.API_BASES[0] + '/collections'   # the Weaver address; get_json falls back to the old Cloud Run address
 NMT = 'https://maps.nmt.edu/server/rest/services/Water/Water_Resources/MapServer/{}/query'   # 14 All Projects, 13 the network
 W2W = 'https://gis.ose.nm.gov/server_s/rest/services/PODS/W2W_Well_PODs/MapServer/0/query'
 USGS = 'https://api.waterdata.usgs.gov/ogcapi/v0/collections/monitoring-locations/items'
@@ -51,6 +53,8 @@ def get_json(url, params=None, data=None, tries=4):
             return j
         except Exception as e:
             if t == tries - 1:
+                if url.startswith(NMW.API_BASES[0]):   # the Weaver address failed: try the old Cloud Run address once more
+                    return get_json(NMW.API_BASES[1] + url[len(NMW.API_BASES[0]):], params, data, tries)
                 raise
             print('  retry', url.split('/')[2], e, file=sys.stderr); time.sleep(3 * (t + 1))
 

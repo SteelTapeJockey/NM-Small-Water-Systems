@@ -8,7 +8,7 @@
 const KEEP = 'sws-v1';
 const SLOW_MS = 8000;
 const SHELL = ['./', 'index.html', 'manifest.webmanifest', 'icons/icon-192.png'];
-const LIVE = /die-pygeoapi-|rcc-acis\.org|services\d?\.arcgis\.com|hydrowfs\.nationalmap\.gov|gis\.ose\.nm\.gov/;
+const LIVE = /weaver-api\.newmexicowaterdata\.org|die-pygeoapi-|rcc-acis\.org|services\d?\.arcgis\.com|hydrowfs\.nationalmap\.gov|gis\.ose\.nm\.gov/;
 const VERSIONED = /cdnjs\.cloudflare\.com|fonts\.googleapis\.com|fonts\.gstatic\.com/;
 
 self.addEventListener('install', e => { e.waitUntil(caches.open(KEEP).then(c => c.addAll(SHELL)).catch(() => {})); self.skipWaiting(); });

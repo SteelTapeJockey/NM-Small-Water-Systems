@@ -20,10 +20,11 @@ Keep the folder structure as it is. `index.html` loads the other files by their 
 | `index.html` | The page | yes |
 | `css/style.css` | Styles (the same tokens as the Groundwater Chemistry and Hydrograph explorers) | yes |
 | `js/app.js` | All of the tool's code | yes |
+| `js/nm-water-methods.js`, `tools/nm_water_methods.py` | The rules shared by all the NM water apps: which readings count (disturbed readings, jumps and likely pumped winter readings left out; artesian depths kept), water years, Nov–Feb winters, yearly values (median of monthly means), the trend test, matched wells and + = rising. Same files in every app; don't edit them here | yes / no |
 | `data/water-systems.js` | Systems, their supply wells and OSE records, metered pumping, and the wells with water-level readings at and around each system | yes |
 | `data/thornburg-network.js` | The Thornburg Monitoring network: PWS IDs of the project's own monitored systems (edited by hand; empty for now) | yes |
 | `data/project-decisions.js` | Shared decisions: candidates, well matches, pump intake depths and triggers, saved from the page (empty until someone saves theirs) | yes |
-| `data/levels-annual.js` | One median depth to water per well per calendar year, for the Summary tab (built for one `water-systems.js`; loaded only when the tab opens) | yes |
+| `data/levels-annual.js` | One depth to water per well per water year (Oct–Sep; the median of its monthly means), for the Summary tab (built for one `water-systems.js`; loaded only when the tab opens) | yes |
 | `manifest.webmanifest`, `icons/` | The name and icons for installing it on a phone's home screen | yes |
 | `sw.js` | The offline helper for the installed app (fetches fresh first, keeps the last copy) | yes |
 | `tools/build_water_systems.py` | Rebuilds `data/water-systems.js` (runs the five scripts below too) | no |
@@ -34,7 +35,7 @@ Keep the folder structure as it is. `index.html` loads the other files by their 
 | `tools/fill_geology.py` | Adds the geologic unit (aquifer) of water-level and supply wells from NMBGMR and USGS records, with the USGS names (run by the full build; also on its own) | no |
 | `data/unit-families.js` | Geologic units that count as one aquifer when matching nearby wells (edited by hand; now: basin fill) | yes |
 | `tools/fill_wl_depths.py` | Fills the depths of water-level wells that the water-level summary leaves blank, from five other sources (run by the full build; also on its own) | no |
-| `data/usdm.js`, `tools/build_drought.py` | The Drought Monitor history and its build script: switched off, kept to turn back on | no |
+| `data/usdm.js`, `tools/build_drought.py`, `.github/workflows/drought.yml` | The weekly Drought Monitor history since 2000 for New Mexico, its counties and the systems' HUC-10s; refreshed every Thursday by the GitHub workflow | no (automatic) |
 
 The data file is a script rather than `.json` so the page also works when opened straight from disk.
 
@@ -171,8 +172,10 @@ Built into `data/water-systems.js` (rebuild after each OSE meter harvest):
   record to its water-level readings.
 - **NM Unified Water Data API:** every well with water-level readings within 5 miles of a system, with its record dates and trend.
 - **Yearly water levels** (`data/levels-annual.js`, `tools/build_levels.py`): the same wells' readings, read in bulk. Readings
-  qualified as pumping or affected are left out, and so are readings more than 25 ft (and 4 robust SDs) below the well's usual
-  winter level, the same two rules as the page. What is left is reduced to one median per well per calendar year. This is the
+  qualified as pumping or affected are left out, and so are readings that jump from the well's own record and readings more
+  than 25 ft (and 4 robust SDs) below the well's usual Nov–Feb winter level, the same rules as the page and the other NM water
+  apps (`nm_water_methods.py`). Artesian (negative) depths are kept. What is left is reduced to one value per well per water
+  year (Oct–Sep): the median of its monthly means. This is the
   history behind the Summary tab, so it never has to be current. Rebuilding it adds the latest years. The file records which
   `water-systems.js` it was built for, and the page and `check_data.py` refuse a mismatched one.
 
@@ -182,8 +185,8 @@ Fetched live when the page is used:
   **Level now** column.
 - This week's U.S. Drought Monitor map, and PRISM precipitation (RCC-ACIS).
 
-None of these need updating. The weekly Drought Monitor history is switched off because it needs updating every week; see
-"Switching the Drought Monitor history back on" below.
+None of these need updating. The weekly Drought Monitor history (`data/usdm.js`) updates itself; see "The Drought Monitor
+history" below.
 
 ### Pumping data checks
 
@@ -238,13 +241,21 @@ the upper limit for the site. The full build stops without writing the file when
 than 15% from the last build (`--force` writes it anyway), so a bad day at one of the services cannot publish a damaged file. The NMED, OSE, NMBGMR and NM Unified Water Data API services it
 reads are all public. The meter harvest itself has to run on your own computer, because the State Engineer's site blocks cloud servers.
 
-### Switching the Drought Monitor history back on
+### The Drought Monitor history
 
-The weekly Drought Monitor history (a Drought Monitor card on the Drought tab, the drought weeks shaded on the hydrograph, and a
-Drought Monitor line in the status) is switched off, not deleted, because it needs updating every week. Its code is still in
-`js/app.js`, its data file `data/usdm.js` (weeks to 2026-10-27) and its build script `tools/build_drought.py` are still here. To turn
-it back on: refresh the Drought vs Groundwater dashboard's figures (its `refresh_usdm.py` and `refresh_usdm_huc10.py`), run
-`python tools/build_drought.py`, and uncomment the two script lines for pako and `data/usdm.js` in `index.html`.
+`data/usdm.js` holds the U.S. Drought Monitor's weekly history since 2000 for New Mexico, each county and the HUC-10s the systems
+sit in (the Drought Monitor card on the Drought tab, the drought weeks shaded on the hydrograph, and the Drought Monitor line in the
+status). `.github/workflows/drought.yml` runs `python tools/build_drought.py` on GitHub every Thursday and Friday afternoon, after
+the Drought Monitor's Thursday release, and commits the file (and its new `?v=` in `index.html`) only when there is a new week.
+Nothing to do by hand. To run it now: the repository's **Actions** tab, **Drought Monitor weekly update**, **Run workflow**. If
+GitHub ever pauses the schedule (it does after 60 days without activity in a repository), the same page has an **Enable workflow**
+button.
+
+The state and county figures come from the Drought Monitor's statistics service, fetched whole on every run. It has no watershed
+figures, so for each new week the script lays the Drought Monitor map over each HUC-10's New Mexico part (USGS Watershed Boundary
+Dataset, cut to the state) and measures the share in each category; earlier weeks are kept. On weeks both have, this agrees with the
+Drought vs Groundwater dashboard's figures (where the HUC-10 history up to 2026-10-27 came from) within 0.3 points for most
+watersheds and about 4 points for all. To run it yourself: `pip install shapely pyproj`, then `python tools/build_drought.py`.
 
 ## The page
 

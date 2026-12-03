@@ -7,7 +7,7 @@
 (function(){
 'use strict';
 const D = (window.SWS_DATA || {}).systems;
-const API = 'https://die-pygeoapi-95715287188.us-central1.run.app/collections';
+const API = NMW.API_BASES[0] + '/collections';   // the Weaver address; loadRecord falls back to the old Cloud Run address (nm-water-methods.js)
 const USDM_URL = 'https://services5.arcgis.com/0OTVzJS4K09zlixn/ArcGIS/rest/services/USDM_current/FeatureServer/0/query';
 const DM_COLORS = ['#ffff00', '#fcd37f', '#ffaa00', '#e60000', '#730000'];
 const DM_NAMES = ['abnormally dry', 'moderate drought', 'severe drought', 'extreme drought', 'exceptional drought'];
@@ -20,7 +20,8 @@ const PUMP_FT = 25;               // a reading this far below the usual winter l
 // Starting values (Nov 30, 2026: warning added at 2 ft/yr and 10%, watch for the bottom moved to 20%). Change them for every system
 // on any system's Water levels tab ("Use these for every system"); they are kept in the browser and saved with Your choices.
 const TRIG_DEFAULT = {trWatch: 1, trWarn: 2, trCrit: 5, trendYears: 10, btWatch: 20, btWarn: 10, btCrit: 5, baseFrom: null, baseTo: null, dropPumped: true, years: 20};
-const TREND_P = 0.1;               // a trend counts only when the Mann-Kendall test puts it at p <= this (not just noise)
+const TREND_P = NMW.ALPHA_EARLY_WARNING;   // 0.10: a trend counts toward a status only when the Mann-Kendall test puts it at p <= this.
+                                   // An early-warning level, kept for the triggers only; maps, tables and summaries elsewhere use 0.05
 const THIN_N = 12;                 // a Warning or Critical status from fewer readings than this is marked "few readings" (the level itself is not changed)
 // 'notsig': the water is falling faster than a trigger rate, but the Mann-Kendall test can't tell the trend from scatter in the
 // readings. It is not called normal (a real decline may be hiding in noisy readings), and not called watch either (it may be noise).
@@ -214,7 +215,7 @@ function derive(){
     sys._nearest = nearRecent.find(o => o[2] === 'unit') || nearRecent.find(o => o[2] === 'similar') || nearRecent[0] || null;   // the same unit, then a similar depth, first
     const rd = ownRecent.length || nearRecent.length ? refDefault(sys) : null;   // the same chart well as Level now and the system page
     sys._ref = rd != null ? rd : (sys.own[0] ? sys.own[0][0] : null);
-    sys._trend = sys._ref != null && S.wl[sys._ref][9] != null ? S.wl[sys._ref][9] : null;
+    sys._trend = sys._ref != null && S.wl[sys._ref][9] != null ? NMW.risingRate(S.wl[sys._ref][9]) : null;   // the API's slope is depth (+ = deeper); shown + = rising
     pumpingOf(sys, cy);
     sys._dm = droughtAt(sys.lat, sys.lon);
   }
@@ -374,7 +375,7 @@ const COLS = [
   {k: 'chg', t: 'Pump chg', title: 'Pumping, mean of the last 3 complete years against the 3 before'},
   {k: 'mon', t: 'Monitoring', title: 'Supply well: one of the system\'s supply wells has water-level readings. Otherwise the distance to the nearest other well measured in or after the chosen year. None: no such well within the chosen distance.'},
   {k: 'lvl', t: 'Level now', title: 'Water-level status at the system\'s chart well with its own triggers (normal, not significant, watch, warning, critical); "not significant" when the water is falling faster than a trigger rate but the trend cannot be told from scatter in the readings; "old" when the latest reading is more than two years old. The small note under it says whether the reading is from the system\'s own supply well or from a nearby well (and how far), and how many readings stand behind a warning or critical status that rests on few. Worked out live, a few systems at a time, for the systems listed.'},
-  {k: 'trend', t: 'Level ft/yr', title: 'Long-term water-level trend at the chart well (a monitored supply well, else the nearest nearby well), whole record, Mann-Kendall / Sen slope; positive = water getting deeper'},
+  {k: 'trend', t: 'Level ft/yr', title: 'Long-term water-level trend at the chart well (a monitored supply well, else the nearest nearby well), whole record, Mann-Kendall / Sen slope from the API; positive = water level rising, negative = falling'},
   {k: 'dm', t: 'Drought', title: 'U.S. Drought Monitor category at the system this week'}
 ];
 function sortVal(s, k){
@@ -964,28 +965,30 @@ async function loadRecord(source, id){
   const w = {source, id}, out = [];
   for(let off = 0; ; off += 10000){
     const p = new URLSearchParams({f: 'json', source: w.source, id: w.id, limit: 10000, offset: off, skipGeometry: 'true', properties: 'date_measured,parameter_value,parameter_name,qualifier,approval_status_normalized'});
-    const j = await (await fetchT(`${API}/nm_waterlevels_timeseries/items?${p}`)).json();
+    let j = null, err = null;
+    for(const b of NMW.API_BASES){ try{ j = await (await fetchT(`${b}/collections/nm_waterlevels_timeseries/items?${p}`)).json(); break; }catch(e){ err = e; } }
+    if(!j) throw err;
     (j.features || []).forEach(f => { const q = f.properties, raw = q.parameter_value, v = +raw, d = String(q.date_measured || '').slice(0, 10);
-      // as tools/build_levels.py: depth to water only, a real number (an empty value is not 0 ft), and a plausible depth
+      // as tools/build_levels.py: depth to water only, a real number (an empty value is not 0 ft), not deeper than 3,000 ft
+      // (water above land surface, a negative depth, is kept: flowing and artesian wells; a wrong one is caught as a jump)
       if(raw == null || raw === '' || (q.parameter_name != null && q.parameter_name !== 'depth_to_water_below_ground_surface')) return;
-      if(isFinite(v) && v >= -50 && v <= 3000 && /^\d{4}-\d\d-\d\d$/.test(d)) out.push({d, v, q: q.qualifier || '', a: q.approval_status_normalized || '', s: source}); });
+      if(NMW.isPlausibleDepth(v) && /^\d{4}-\d\d-\d\d$/.test(d)) out.push({d, v, q: q.qualifier || '', a: q.approval_status_normalized || '', s: source}); });
     if((j.features || []).length < 10000) break;
   }
   return out;
 }
-// pumping-affected readings: a pumping / affected qualifier, or more than PUMP_FT ft (and 4 robust SDs) below the median of the
-// well's winter readings (Nov-Mar) in the five years around it
+// Readings left out (the shared rules, nm-water-methods.js, used by every app):
+//  flagQ  a pumping / affected qualifier (NMW.isDisturbed: "not affected" does not count);
+//  flagJ  far from the well's own neighbouring readings (NMW.jumpFlags, the File Checker's rule: more than max(15 ft, 8 robust
+//         SDs) from the median of readings within a year either side; wells with 8+ readings) - this is what catches a wrong
+//         negative (above-land-surface) depth, which is otherwise kept;
+//  flagP  more than PUMP_FT ft (and 4 robust SDs) below the median of the well's winter readings (Nov-Feb) in the five years around.
 function markPumped(rs){
-  const win = new Map();
-  rs.forEach(r => { r.y = +r.d.slice(0, 4); r.m = +r.d.slice(5, 7); r.flagQ = /pump|affect|foreign|recent|obstruct|nearby|inject|flowing|dry|invalid|equip|cascad/i.test(r.q) && !/not affected/i.test(r.q);
-    if(r.m >= 11 || r.m <= 3){ const Y = r.m >= 11 ? r.y + 1 : r.y; if(!win.has(Y)) win.set(Y, []); win.get(Y).push(r.v); } });
-  const st = new Map();
-  rs.forEach(r => {
-    let s = st.get(r.y);
-    if(s === undefined){ const pool = []; for(let k = r.y - 2; k <= r.y + 2; k++) (win.get(k) || []).forEach(v => pool.push(v));
-      if(pool.length >= 3){ const med = median(pool); s = {med, sd: 1.4826 * median(pool.map(v => Math.abs(v - med)))}; } else s = null; st.set(r.y, s); }
-    r.flagP = !!(s && r.v - s.med > Math.max(PUMP_FT, 4 * s.sd));
-  });
+  rs.forEach(r => { r.y = +r.d.slice(0, 4); r.m = +r.d.slice(5, 7); r.flagQ = NMW.isDisturbed(r.q); });
+  const keep = rs.filter(r => !r.flagQ), J = NMW.jumpFlags(keep.map(r => Date.parse(r.d) / 864e5), keep.map(r => r.v));
+  keep.forEach((r, i) => { r.flagJ = !!J[i]; });
+  const P = NMW.pumpedFlags(rs.map(r => r.y), rs.map(r => r.m), rs.map(r => r.v), rs.map(r => r.flagQ || r.flagJ));
+  rs.forEach((r, i) => { r.flagP = !!P[i] || !!r.flagJ; });   // a jump is left out with the pumped readings (and shown the same way)
 }
 function monthly(rs, dropPumped){
   const by = new Map();
@@ -1002,13 +1005,12 @@ function trendOf(series, years){
   if(pts.length < 6 && series.length >= 6 && t1 - series[series.length - 6].t <= 2 * years){ pts = series.slice(-6); ext = true; }
   if(pts.length < 6 || t1 - pts[0].t < 3) return null;
   const use = pts;
-  const x = use.map(p => p.t), y = use.map(p => p.v), sl = theilSen(x, y);
+  const x = use.map(p => p.t), y = use.map(p => p.v), T = NMW.trend(x, y, use.map(p => p.m)), sl = T.slope;
   if(!isFinite(sl)) return null;
-  let s = 0; const n = y.length; for(let i = 0; i < n; i++) for(let j = i + 1; j < n; j++) s += Math.sign(y[j] - y[i]);
-  const f = mkVarFactor(x, y, sl, use.map(p => p.m)), vs = n * (n - 1) * (2 * n + 5) / 18 * f, z = s === 0 ? 0 : (s - Math.sign(s)) / Math.sqrt(vs), p = 2 * (1 - normCdf(Math.abs(z)));
-  const ic = median(y.map((v, k) => v - sl * x[k]));
+  const p = T.p, f = T.f, ic = T.intercept;   // shared Mann-Kendall: tie-corrected, AR(1) correction as described below
   return {slope: sl, p, n: pts.length, from: pts[0].y, to: pts[pts.length - 1].y, t0: pts[0].t, t1, ic, ext, f};
 }
+// (Now NMW.ar1Factor in nm-water-methods.js, shared by every app; mkVarFactor is kept for reference.)
 // How much the Mann-Kendall variance must grow because neighbouring readings are alike. Monthly water levels are strongly
 // autocorrelated, and the plain test treats them as independent: simulated wells with no real trend passed p <= 0.1 in 28-77% of
 // cases (10% is correct). The readings are detrended (Theil-Sen), each calendar month's own average is taken out (a seasonal cycle is
@@ -1225,7 +1227,7 @@ function renderDetail(){
   <div class="card" id="card-precip">
     <h3>Precipitation and the drought indicator<span class="spacer"></span><span class="noprint"><button class="btn mini" data-png="pr-canvas" title="Save the precipitation chart">Precipitation PNG</button> <button class="btn mini" data-png="cmp-canvas" title="Save the comparison chart" id="cmp-png">Comparison PNG</button> <button class="btn mini" id="pr-csv">Precipitation and comparison (CSV)</button></span></h3>
     <div class="tools noprint">
-      <label title="Calendar years, or water years (October to September)"><select id="pr-year"><option value="cy">Calendar years</option><option value="wy">Water years (Oct–Sep)</option></select></label>
+      <label title="Water years (October to September, the default in every NM water app), or calendar years"><select id="pr-year"><option value="wy">Water years (Oct–Sep)</option><option value="cy">Calendar years</option></select></label>
       <label title="Number of years of precipitation compared with the water level">Precipitation period <select id="pr-k"><option value="best">best match</option>${Array.from({length: 15}, (_, i) => `<option value="${i + 1}">${i + 1} yr</option>`).join('')}</select></label>
       <label title="Remove the water level's long-term straight-line trend (often pumping) before comparing"><input type="checkbox" id="pr-detrend" ${store.get('swsDetrend', true) ? 'checked' : ''}> Remove long-term trend</label>
     </div>
@@ -1252,7 +1254,7 @@ function renderDetail(){
     <div class="find" id="dm-find"></div>
     <div class="chartbox short"><canvas id="dm-canvas"></canvas></div>
     <details class="how noprint"><summary>How to read this, how it's made, and its limits</summary>
-      <p>Share of the area in each category every week since 2000 (D0 abnormally dry to D4 exceptional drought; each band includes the worse ones). County and state figures are the Drought Monitor's own; HUC-10 figures were computed from its weekly maps for the Drought vs Groundwater Level Dashboard (about 450 m grid, the New Mexico part of each HUC-10). The figures are stored with this tool; the current week on the map and in the list is fetched live.</p>
+      <p>Share of the area in each category every week since 2000 (D0 abnormally dry to D4 exceptional drought; each band includes the worse ones). County and state figures are the Drought Monitor's own; HUC-10 figures are measured from its weekly maps over the New Mexico part of each HUC-10 (through 2026-10-27 by the Drought vs Groundwater Level Dashboard on a 450 m grid, since then by this tool on the map polygons; the two agree within a few points). The history is stored with this tool and updated every Thursday after the Drought Monitor's release; the current week on the map and in the list is fetched live.</p>
       <ul><li>Counties match local hazard-mitigation plans; the HUC-10 is closer to the system's own watershed.</li>
       <li>The Drought Monitor blends precipitation, soil moisture, streamflow and impacts; it is not a groundwater measure. Deep aquifers can lag it by years, which the precipitation comparison above helps to judge.</li></ul>
       <p>The U.S. Drought Monitor is jointly produced by the National Drought Mitigation Center at the University of Nebraska-Lincoln, the United States Department of Agriculture, and the National Oceanic and Atmospheric Administration.</p>
@@ -1279,7 +1281,7 @@ function renderDetail(){
   $('lv-bfrom').addEventListener('change', setBase); $('lv-bto').addEventListener('change', setBase);
   $('lv-drop').addEventListener('change', e => { setTrig(sys.id, {dropPumped: e.target.checked}); renderLevels(); });
   $('lv-csv').addEventListener('click', levelsCsv);
-  $('pr-year').value = store.get('swsWY', 'cy'); $('pr-year').addEventListener('change', e => { store.set('swsWY', e.target.value); renderPrecip(); });
+  $('pr-year').value = store.get('swsWY2', 'wy'); $('pr-year').addEventListener('change', e => { store.set('swsWY2', e.target.value); renderPrecip(); });
   $('pr-k').value = store.get('swsK', 'best'); $('pr-k').addEventListener('change', e => { store.set('swsK', e.target.value); renderPrecip(); });
   $('pr-detrend').addEventListener('change', e => { store.set('swsDetrend', e.target.checked); renderPrecip(); });
   $('pr-csv').addEventListener('click', precipCsv);
@@ -1689,19 +1691,13 @@ function compare(level, P, detrend){
   if(!best) return null;
   // Could it be chance? The same search with the years of precipitation shuffled (unrelated to the water level) gives the
   // chance of a match this strong; picking the best of 15 periods, and slow-changing water levels, make high r common by chance.
-  const ys = [...P.keys()].sort((a, b) => a - b), vals = ys.map(y => P.get(y)), rand = rng(20261123), maxes = [], geK = new Map(all.map(e => [e.k, 0]));
-  for(let n = 0; n < SURROGATES; n++){
-    for(let i = vals.length - 1; i > 0; i--){ const j = Math.floor(rand() * (i + 1)), t = vals[i]; vals[i] = vals[j]; vals[j] = t; }
-    const Q = new Map(ys.map((y, i) => [y, vals[i]])); let mx = -1;
-    for(const e of all){ const s = spiK(e.k, Q), c = s && corr(s.spi); if(!c) continue; if(c.r > mx) mx = c.r; if(c.r >= e.r) geK.set(e.k, geK.get(e.k) + 1); }
-    maxes.push(mx);
-  }
-  maxes.sort((a, b) => a - b);
-  best.p = (maxes.filter(m => m >= best.r).length + 1) / (SURROGATES + 1);   // for the best of the 15 periods
-  all.forEach(e => { e.pOne = (geK.get(e.k) + 1) / (SURROGATES + 1); });     // for one period chosen beforehand
-  return {best, all, sgi, years: yv.map(p => p[0]), r95: pct(Float64Array.from(maxes), .95)};
+  // (NMW.shuffleTest in nm-water-methods.js, shared with the Drought vs Groundwater dashboard: same seed, same answer)
+  const T = NMW.shuffleTest(P, all, (k, Q) => { const s = spiK(k, Q), c = s && corr(s.spi); return c ? c.r : null; });
+  best.p = T.p;                                          // for the best of the 15 periods
+  all.forEach(e => { e.pOne = T.pOne.get(e.k); });       // for one period chosen beforehand
+  return {best, all, sgi, years: yv.map(p => p[0]), r95: T.r95};
 }
-const SURROGATES = 300;
+const SURROGATES = NMW.SHUFFLES;   // 300
 function rng(seed){ let s = seed >>> 0; return () => (s = (Math.imul(s, 1664525) + 1013904223) >>> 0) / 4294967296; }   // the same answer every time
 // how dry the last k years have been: the latest k-year total against every k-year period since 1895
 function kYearStanding(P, k){
@@ -1816,9 +1812,9 @@ function applyProjectDecisions(){
   if(n) setTimeout(() => toast(`${n} project decision${n === 1 ? '' : 's'} taken in from data/project-decisions.js`), 800);
 }
 
-// ---- Drought Monitor history: SWITCHED OFF. It needs weekly updates, so index.html does not load data/usdm.js (or pako). Everything
-// below stays ready: uncomment those two lines in index.html (and run tools/build_drought.py to refresh the file) and the Drought
-// Monitor card, the drought-week shading on the hydrograph and the status line come back. With no data/usdm.js, none of it shows. --
+// ---- Drought Monitor history: data/usdm.js (tools/build_drought.py, refreshed every Thursday by .github/workflows/drought.yml).
+// It drives the Drought Monitor card, the drought-week shading on the hydrograph and the status line. With no data/usdm.js (or no
+// pako), none of it shows. --
 const USDM = (() => { try{
   const b64 = (window.SWS_DATA || {}).usdm_b64; if(!b64 || !window.pako) return null;
   const bin = atob(b64), u = new Uint8Array(bin.length); for(let i = 0; i < bin.length; i++) u[i] = bin.charCodeAt(i);
@@ -1876,7 +1872,7 @@ function renderUsdm(){
 }
 function usdmCsv(){
   const a = usdmArea(), sys = S.byId.get(S.sel); if(!a) return;
-  const c = USDM.c[a], rows = [['# area', a, USDM.names[a]], ['# U.S. Drought Monitor, percent of area in each category or worse (D0 includes D1-D4); HUC-10 figures computed from the weekly maps'], ['week', 'd0_or_worse', 'd1_or_worse', 'd2_or_worse', 'd3_or_worse', 'd4']];
+  const c = USDM.c[a], rows = [['# area', a, USDM.names[a]], ['# U.S. Drought Monitor, percent of area in each category or worse (D0 includes D1-D4); HUC-10 figures measured from the weekly maps over the New Mexico part of the HUC-10'], ['week', 'd0_or_worse', 'd1_or_worse', 'd2_or_worse', 'd3_or_worse', 'd4']];
   USDM.dates.forEach((d, i) => rows.push([d, c[0][i], c[1][i], c[2][i], c[3][i], c[4][i]]));
   downloadCsv(`drought_monitor_${a}${sys ? '_' + sys.id : ''}.csv`, rows);
 }
@@ -1885,7 +1881,7 @@ function usdmCsv(){
 function listCsv(){
   const rows = [['pws_id', 'system_name', 'candidate', 'system_type', 'mutual_domestic', 'county', 'city', 'population', 'size_class', 'storage_gal', 'supply_wells', 'supply_wells_with_ose_record', 'supply_wells_with_metered_pumping',
     'pumped_af_last_complete_year', 'pumping_year', 'gallons_per_person_per_day', 'pumping_change_pct_last3_vs_prior3', 'pumping_change_basis', 'pumping_checks', 'flagged_meter_readings', 'monitoring', 'supply_wells_with_water_levels', 'nearest_other_well', 'nearest_other_well_source', 'nearest_other_well_mi', 'nearest_other_well_last_reading', 'nearest_other_well_depth_ft', 'supply_well_depths_ft', 'nearby_wells_left_out_different_depth',
-    'chart_well', 'water_level_now', 'level_trend_ft_per_yr', 'trend_category', 'drought_monitor', 'drought_monitor_date', 'monitoring_radius_mi', 'measured_in_or_after', 'nearby_depth_within_pct', 'supply_well_geologic_units', 'nearest_other_well_geologic_unit', 'nearest_other_well_counted_by', 'nearby_wells_left_out_different_unit', 'nearby_wells_not_counted_unknown_depth', 'gpcd_higher_than_pct_of_nm_small_community', 'pumping_change_higher_than_pct_of_nm_small_community', 'gpcd_higher_than_pct_of_fully_metered_systems', 'water_level_now_from', 'water_level_now_check', 'measured_wells_not_counted']];
+    'chart_well', 'water_level_now', 'level_trend_ft_per_yr_plus_rising', 'trend_category_of_depth', 'drought_monitor', 'drought_monitor_date', 'monitoring_radius_mi', 'measured_in_or_after', 'nearby_depth_within_pct', 'supply_well_geologic_units', 'nearest_other_well_geologic_unit', 'nearest_other_well_counted_by', 'nearby_wells_left_out_different_unit', 'nearby_wells_not_counted_unknown_depth', 'gpcd_higher_than_pct_of_nm_small_community', 'pumping_change_higher_than_pct_of_nm_small_community', 'gpcd_higher_than_pct_of_fully_metered_systems', 'water_level_now_from', 'water_level_now_check', 'measured_wells_not_counted']];
   listRows().forEach(s => { const n = s._nearest ? WL(s._nearest[0]) : null, r = s._ref != null ? WL(s._ref) : null;
     rows.push([s.id, s.name, cands().has(s.id) ? 'yes' : '', TYPE_NAMES[s.type] || s.type, s.mdw ? 'yes' : 'no', s.county, s.city, s.pop, s.size, s.store_gal, s.wells.length, s._nOse, s._nPump,
       s._pumpAf == null ? '' : +s._pumpAf.toFixed(3), s._pumpLast || '', s._gpcd == null ? '' : Math.round(s._gpcd), s._pumpChg == null ? '' : Math.round(s._pumpChg), s._pumpChgWhy, s._pumpFlags.join('; '), s._anoms.length,
@@ -1913,7 +1909,7 @@ function levelsCsv(){
   const trig = trigOf(sys.id), st = S.status || {}, w = WL(S.ref), BL = baseline(S.series.slice(0, -1), trig.baseFrom, trig.baseTo), cache = new Map();
   const rows = [['# system', sys.id, sys.name], ['# water-level well', w.name, w.source, w.id], ['# status', st.level, 'latest', st.last ? st.last.last : '', st.last ? +st.last.v.toFixed(2) : ''],
     ['# triggers', `trend over ${trig.trendYears} yr falling faster than: watch ${trig.trWatch ?? '-'} ft/yr, warning ${trig.trWarn ?? '-'} ft/yr, critical ${trig.trCrit ?? '-'} ft/yr (Mann-Kendall p <= ${TREND_P}, allowing for neighbouring readings being alike)`, `water within % of the depth from the bottom: watch ${trig.btWatch ?? '-'}%, warning ${trig.btWarn ?? '-'}%, critical ${trig.btCrit ?? '-'}%`],
-    ['# trend', st.trend ? `${st.trend.slope.toFixed(3)} ft/yr ${st.trend.from}-${st.trend.to}, p = ${st.trend.p.toFixed(4)}` : 'too few readings', LEVEL_WORD[st.trendLevel] || ''],
+    ['# trend', st.trend ? `${NMW.risingRate(st.trend.slope).toFixed(3)} ft/yr (+ = rising) ${st.trend.from}-${st.trend.to}, p = ${st.trend.p.toFixed(4)}` : 'too few readings', LEVEL_WORD[st.trendLevel] || ''],
     ['# bottom', st.bottom != null ? `${st.bottom} ft, ${st.above.toFixed(1)} ft of water above it, ${st.leftPct.toFixed(1)}% of the depth` : 'not known or not a supply well', st.bottomLevel || ''],
     ['# baseline', trig.baseFrom || 'start', trig.baseTo || 'end', trig.dropPumped ? 'pumped readings left out' : 'all readings', BL.seasonal ? 'by time of year (3-month window)' : 'whole record'],
     ['year', 'month', 'depth_to_water_ft_monthly_mean', 'readings', 'typical_p25_ft', 'typical_p75_ft']];
@@ -1925,7 +1921,7 @@ function levelsCsv(){
 }
 // printing: charts drawn at the width of a letter page (half width for the side-by-side pair)
 // ---- Summary: the systems listed (statewide by default), grouped, and how their water levels and pumping changed over time ----
-// Water levels over time use data/levels-annual.js (one median per well per calendar year, built by tools/build_levels.py), loaded
+// Water levels over time use data/levels-annual.js (one value per well per water year, built by tools/build_levels.py), loaded
 // only when this tab opens. Wells are grouped by their total depth, the best stand-in available for which aquifer they draw on:
 // a shallow domestic well and a 600 ft supply well near each other can behave quite differently, so they are not averaged together.
 const SUM_DEFAULT = {by: 'all', wells: 'near', bounds: '100, 300, 600', from: 2000, to: null, aFrom: null, aTo: null, bFrom: null, bTo: null, unknown: true, spikes: true, each: false, pFrom: 2010, pSame: false, pFull: false};
@@ -2012,29 +2008,20 @@ function wellYears(L, i, from, to, keepSpikes){
   }
   return out;
 }
-// The composite for a group of wells: a two-way robust fit, depth(well, year) = a(well) + b(year), by median polish (the "matched
-// wells" method of the Drought vs Groundwater Level Dashboard). a is each well's own typical depth, so deep and shallow wells, and
-// wells measured in different years, are put on one footing; b is the change common to the group. Only wells and years tied to the
-// best-measured year through shared wells are used. Returns b relative to the first year shown, with the wells behind each year.
+// The composite for a group of wells: a two-way robust fit, depth(well, year) = a(well) + b(year) (the "matched wells" method,
+// NMW.matchedWells in nm-water-methods.js, shared with Hydrograph and Drought: Huber-weighted least squares, not median polish,
+// which is biased on unbalanced networks). a is each well's own typical depth, so deep and shallow wells, and wells measured in
+// different years, are put on one footing; b is the change common to the group. Only wells and years tied to the best-measured
+// year through shared wells are used. Returns b relative to the first year shown, with the wells behind each year.
 function composite(series, from, to){
-  const W = series.filter(m => m.size >= 2); if(!W.length) return null;   // a well with one year shows no change
-  const nY = to - from + 1, cnt = new Array(nY).fill(0); W.forEach(m => m.forEach((v, y) => cnt[y - from]++));
-  const par = Array.from({length: nY}, (_, i) => i), find = i => par[i] === i ? i : (par[i] = find(par[i]));
-  W.forEach(m => { const ys = [...m.keys()]; ys.forEach(y => { par[find(y - from)] = find(ys[0] - from); }); });
-  const best = cnt.indexOf(Math.max(...cnt)), root = find(best), use = W.filter(m => find(m.keys().next().value - from) === root);
-  const a = use.map(m => median([...m.values()])), b = new Array(nY).fill(0);
-  for(let it = 0; it < 60; it++){
-    let moved = 0; const col = Array.from({length: nY}, () => []);
-    use.forEach((m, j) => m.forEach((v, y) => col[y - from].push(v - a[j])));
-    col.forEach((c, k) => { if(c.length){ const nb = median(c); moved = Math.max(moved, Math.abs(nb - b[k])); b[k] = nb; } });
-    use.forEach((m, j) => { const r = []; m.forEach((v, y) => r.push(v - b[y - from])); const na = median(r); moved = Math.max(moved, Math.abs(na - a[j])); a[j] = na; });
-    if(moved < 0.002) break;
-  }
-  const n = new Array(nY).fill(0); use.forEach(m => m.forEach((v, y) => n[y - from]++));
-  const pts = []; for(let k = 0; k < nY; k++) if(n[k] >= 1) pts.push({y: from + k, v: b[k], n: n[k]});
+  const src = [], W = [];
+  series.forEach(m => { const c = new Map(); m.forEach((v, y) => { if(y >= from && y <= to) c.set(y, v); }); if(c.size >= 2){ src.push(m); W.push(c); } });
+  if(!W.length) return null;   // a well with one year shows no change
+  const F = NMW.matchedWells(W);
+  const pts = []; F.years.forEach((y, k) => { if(F.b[k] != null && F.n[k] >= 1) pts.push({y, v: +F.b[k].toFixed(2), n: F.n[k]}); });
   if(pts.length < 2) return null;
-  const b0 = pts[0].v; pts.forEach(p => { p.v = +(p.v - b0).toFixed(2); });   // b0 is also used for each well's own line
-  return {pts, wells: use.length, own: new Map(use.map((m, j) => [m, a[j] + b0]))};   // own: each well's level on the line's scale
+  // b starts at 0 in the first year shown; a is each well's level on the same scale
+  return {pts, wells: F.use.length, own: new Map(F.use.map(j => [src[j], F.a[j]]))};   // own: each well's level on the line's scale
 }
 // each well's change between two periods: the median of its yearly values in each, and the rate between the middles of the years used
 function periodChange(L, wells, o){
@@ -2093,7 +2080,7 @@ function renderSummary(){
     <details class="how noprint"><summary>How to read this, how it's made, and its limits</summary>
       <ul><li>Each line is the change in depth to water common to the wells in one depth group, in feet since the first year shown; <b>down means the water is deeper</b> (falling). The grey dashed line is all the wells together.</li>
       <li><b>Why group by depth:</b> total depth is the best available stand-in for the aquifer a well draws on. Shallow wells (often domestic, in alluvium or perched water) and deep supply wells near each other can move quite differently, so they are not averaged together.</li>
-      <li><b>How:</b> one value per well per calendar year (the median of its readings, without readings qualified as pumping or affected and without readings more than 25 ft below its usual winter level). Each group is fitted as <i>depth(well, year) = well's own level + year's change</i> by median polish, the "matched wells" method of the Drought vs Groundwater Level Dashboard: each well's own level cancels out, so wells measured in different years and at different depths can be combined, and no single well can pull the line far. A yearly value differing from both neighbouring years by more than ${SUM_SPIKE_FT} ft a year is left out while <i>leave out jumps</i> is ticked. <b>Each well</b> draws every well's own yearly values as thin lines (its depth less its own level, on the group line's scale), so what is there always shows, also when no group line can be drawn. Every well with two or more years in the period is used (one year shows no change), and every year with a well is drawn; hover for the number of wells behind each year. Hollow points: fewer than ${SUM_FEW_WELLS} wells, so read them with care.</li>
+      <li><b>How:</b> one value per well per water year (October–September, named by the year it ends in): the median of the year's monthly means, without readings qualified as pumping or affected, readings far from the well's own neighbouring readings, and readings more than 25 ft below its usual winter level. Each group is fitted as <i>depth(well, year) = well's own level + year's change</i> by Huber-weighted least squares, the "matched wells" method shared with Hydrograph and Drought vs Groundwater: each well's own level cancels out, so wells measured in different years and at different depths can be combined, and no single well can pull the line far. A yearly value differing from both neighbouring years by more than ${SUM_SPIKE_FT} ft a year is left out while <i>leave out jumps</i> is ticked. <b>Each well</b> draws every well's own yearly values as thin lines (its depth less its own level, on the group line's scale), so what is there always shows, also when no group line can be drawn. Every well with two or more years in the period is used (one year shows no change), and every year with a well is drawn; hover for the number of wells behind each year. Hollow points: fewer than ${SUM_FEW_WELLS} wells, so read them with care.</li>
       <li><b>Limits:</b> the wells measured change from year to year, and yearly values depend on the season they were taken in. The line is the typical change, not any one system's. Depth is from the water-level well's record, else the supply well's OSE or NMED record.</li>
       <li>The yearly values are stored with the tool (<code>data/levels-annual.js</code>), built ${esc(((window.SWS_DATA || {}).levels || {}).gen || 'with the data')}; the system pages read the latest readings live.</li></ul>
     </details>
@@ -2108,8 +2095,8 @@ function renderSummary(){
     <div class="tools noprint"><label title="Compare only the systems whose every meter reported in every year of both periods (stricter, but leaves many systems out)"><input type="checkbox" id="sum-pfull" ${o.pFull ? 'checked' : ''}> only complete records</label></div>
     <div class="scroll-x" tabindex="0" role="region" aria-label="Metered pumping between the two periods (table, scrolls sideways)" id="sum-pcmp-t"></div>
     <details class="how noprint"><summary>How to read this, how it's made, and its limits</summary>
-      <ul><li>For each well with a yearly value in both periods: the median in each, the change (ft, + = deeper) and the rate between the middles of the years used (ft/yr). The bands use the starting trigger rates (falling faster than ${trigBase().trWatch} ft/yr: watch; faster than ${trigBase().trWarn} ft/yr: warning; faster than ${trigBase().trCrit} ft/yr: critical); this is a comparison of the periods, not each well's status, which has its own Mann-Kendall test on its System page.</li>
-      <li>In the chart each dot is a well (spread sideways only to be seen); <b>down is falling</b>; rates beyond ±10 ft/yr are drawn at the edge as triangles.</li>
+      <ul><li>For each well with a yearly value in both periods: the median in each, the change (ft) and the rate between the middles of the years used (ft/yr), both with + = water level rising. The bands use the starting trigger rates (falling faster than ${trigBase().trWatch} ft/yr: watch; faster than ${trigBase().trWarn} ft/yr: warning; faster than ${trigBase().trCrit} ft/yr: critical); this is a comparison of the periods, not each well's status, which has its own Mann-Kendall test on its System page.</li>
+      <li>In the chart each dot is a well (spread sideways only to be seen); <b>down is falling</b> (negative rates); rates beyond ±10 ft/yr are drawn at the edge as triangles.</li>
       <li>Pumping counts a system only when its meters reported in every year of both periods (only those meters count, as for the pumping change in the list), and the partial year is left out; unusual years count and are listed in the CSV's notes. It is the mean yearly total in each period. The grouping is the one chosen for <i>The systems now</i>.</li></ul>
     </details>
   </div>
@@ -2216,25 +2203,25 @@ function renderSumCmp(L){
   const stat = (rs, label, col) => { const r = rs.map(x => x.rate); return {label, col, n: rs.length, chg: median(rs.map(x => x.chg)), rate: median(r), up: r.filter(v => v < 0).length, slow: r.filter(v => v >= 0 && v <= W).length, watch: r.filter(v => v > W && v <= Wn).length, warn: r.filter(v => v > Wn && v <= E).length, crit: r.filter(v => v > E).length}; };
   const T = groups.map(g => stat(ch.filter(x => x.g === g.k), g.label, g.col)).filter(t => t.n); if(T.length > 1) T.push(stat(ch, 'All', null));
   const sg = v => !isFinite(v) ? '–' : Math.abs(v) < 0.005 ? '0' : (v > 0 ? '+' : '') + fmt(v, Math.abs(v) < 10 ? 2 : 1);
-  box.innerHTML = !ch.length ? `<p class="hint">No well has a yearly value in both ${o.aFrom}–${o.aTo} and ${o.bFrom}–${o.bTo}.</p>` : `<table class="sumt"><thead><tr><th>Well depth</th><th>Wells</th><th title="Median of each well's change, + = deeper">Median change, ft</th><th title="+ = falling">Median rate, ft/yr</th><th>Rising</th><th>Falling up to ${W} ft/yr</th><th>Falling ${W}–${Wn} ft/yr (watch)</th><th>Falling ${Wn}–${E} ft/yr (warning)</th><th>Falling over ${E} ft/yr (critical)</th></tr></thead>
-    <tbody>${T.map(t => `<tr class="${t.col ? '' : 'tot'}"><td class="nm">${t.col ? `<span class="sw" style="background:${t.col}"></span>` : ''}${esc(t.label)}</td><td>${fmt(t.n)}</td><td>${sg(t.chg)}</td><td>${sg(t.rate)}</td><td>${pctTxt(t.up, t.n)}</td><td>${pctTxt(t.slow, t.n)}</td><td>${t.watch ? `<span class="lv watch">${pctTxt(t.watch, t.n)}</span>` : '0%'}</td><td>${t.warn ? `<span class="lv warning">${pctTxt(t.warn, t.n)}</span>` : '0%'}</td><td>${t.crit ? `<span class="lv critical">${pctTxt(t.crit, t.n)}</span>` : '0%'}</td></tr>`).join('')}</tbody></table>
-    <p class="hint">Changes are ${o.bFrom}–${o.bTo} against ${o.aFrom}–${o.aTo}; + means the water is deeper.</p>`;
+  box.innerHTML = !ch.length ? `<p class="hint">No well has a yearly value in both ${o.aFrom}–${o.aTo} and ${o.bFrom}–${o.bTo}.</p>` : `<table class="sumt"><thead><tr><th>Well depth</th><th>Wells</th><th title="Median of each well's water-level change, + = rising">Median change, ft (+ = rising)</th><th title="+ = rising, - = falling">Median rate, ft/yr (+ = rising)</th><th>Rising</th><th>Falling up to ${W} ft/yr</th><th>Falling ${W}–${Wn} ft/yr (watch)</th><th>Falling ${Wn}–${E} ft/yr (warning)</th><th>Falling over ${E} ft/yr (critical)</th></tr></thead>
+    <tbody>${T.map(t => `<tr class="${t.col ? '' : 'tot'}"><td class="nm">${t.col ? `<span class="sw" style="background:${t.col}"></span>` : ''}${esc(t.label)}</td><td>${fmt(t.n)}</td><td>${sg(NMW.risingRate(t.chg))}</td><td>${sg(NMW.risingRate(t.rate))}</td><td>${pctTxt(t.up, t.n)}</td><td>${pctTxt(t.slow, t.n)}</td><td>${t.watch ? `<span class="lv watch">${pctTxt(t.watch, t.n)}</span>` : '0%'}</td><td>${t.warn ? `<span class="lv warning">${pctTxt(t.warn, t.n)}</span>` : '0%'}</td><td>${t.crit ? `<span class="lv critical">${pctTxt(t.crit, t.n)}</span>` : '0%'}</td></tr>`).join('')}</tbody></table>
+    <p class="hint">Changes are ${o.bFrom}–${o.bTo} against ${o.aFrom}–${o.aTo}; + means the water level rose, − that it fell (deeper water).</p>`;
   // rates by depth group: a strip of dots per group
   const gs = T.filter(t => t.col), muted = cssv('--muted'), ink = cssv('--ink-2'), R = rng(20261129), CL = 10;
   if(ch.length){
     const ds = gs.map((t, j) => { const g = groups.find(x => x.label === t.label), pts = ch.filter(x => x.g === g.k);
-      return {type: 'scatter', label: t.label, data: pts.map(x => ({x: j + (R() - .5) * .55, y: Math.max(-CL, Math.min(CL, x.rate)), r: x})), backgroundColor: hexA(t.col, .75) || t.col, borderColor: cssv('--surface-1'), borderWidth: 1,
+      return {type: 'scatter', label: t.label, data: pts.map(x => ({x: j + (R() - .5) * .55, y: Math.max(-CL, Math.min(CL, NMW.risingRate(x.rate))), r: x})), backgroundColor: hexA(t.col, .75) || t.col, borderColor: cssv('--surface-1'), borderWidth: 1,
         pointRadius: 4, pointHoverRadius: 6, pointStyle: pts.map(x => Math.abs(x.rate) > CL ? 'triangle' : 'circle')}; });
     const line = (v, lab, col) => ({type: 'line', label: lab, data: [{x: -.5, y: v}, {x: gs.length - .5, y: v}], borderColor: col, borderDash: [4, 3], borderWidth: 1.5, pointRadius: 0, pointHoverRadius: 0});
-    ds.push(line(W, `watch: falling ${W} ft/yr`, cssv('--watch')), line(Wn, `warning: falling ${Wn} ft/yr`, cssv('--warn')), line(E, `critical: falling ${E} ft/yr`, cssv('--crit')), line(0, 'no change', muted));
+    ds.push(line(-W, `watch: falling ${W} ft/yr`, cssv('--watch')), line(-Wn, `warning: falling ${Wn} ft/yr`, cssv('--warn')), line(-E, `critical: falling ${E} ft/yr`, cssv('--crit')), line(0, 'no change', muted));
     new Chart($('sum-rate-canvas').getContext('2d'), {data: {datasets: ds}, options: {responsive: true, maintainAspectRatio: false, animation: false,
       plugins: {legend: {labels: {color: ink, boxWidth: 10, filter: i => !/^no change/.test(i.text)}}, tooltip: {filter: i => i.raw && i.raw.r, callbacks: {title: () => '', label: c => { const x = c.raw.r, w = WL(x.i);
         return [`${w.name} (${w.source})${x.depth ? ', ' + fmt(x.depth) + ' ft deep' : ''}`, `${x.rate > 0 ? 'falling ' : 'rising '}${fmt(Math.abs(x.rate), 2)} ft/yr: ${fmt(x.a, 1)} → ${fmt(x.b, 1)} ft`, x.sys.join(', ')]; }}}},
       scales: {x: {type: 'linear', min: -.5, max: gs.length - .5, afterBuildTicks: ax => { ax.ticks = gs.map((_, j) => ({value: j})); }, ticks: {color: muted, autoSkip: false, maxRotation: 0, callback: v => { if(!gs[v]) return ''; const t = gs[v].label.replace(/ deep$/, '').replace(/^less than /, '< ').replace(/ ft or deeper$/, '+ ft').replace(/ or deeper$/, '+'); const k = t.lastIndexOf(' '); return k > 0 ? [t.slice(0, k), t.slice(k + 1)] : t; }}, grid: {display: false}},
-        y: {reverse: true, min: -CL, max: CL, ticks: {color: muted, stepSize: 2, callback: v => (v > 0 ? '+' : '') + v}, grid: {color: 'rgba(125,136,115,.2)'}, title: {display: true, text: 'Rate, ft/yr (+ = falling, drawn down)', color: muted}}}}});
+        y: {min: -CL, max: CL, ticks: {color: muted, stepSize: 2, callback: v => (v > 0 ? '+' : '') + v}, grid: {color: 'rgba(125,136,115,.2)'}, title: {display: true, text: 'Rate, ft/yr (+ = rising, falling drawn down)', color: muted}}}}});
   }
-  S.sumCmpCsv = [['source', 'id', 'name', 'lat', 'lon', 'well_depth_ft', 'depth_group', 'supply_well', 'systems', `median_${o.aFrom}_${o.aTo}_ft`, 'years_in_earlier', `median_${o.bFrom}_${o.bTo}_ft`, 'years_in_later', 'change_ft_plus_deeper', 'rate_ft_per_yr_plus_falling'],
-    ...ch.sort((x, y) => y.rate - x.rate).map(x => { const w = WL(x.i); return [w.source, w.id, w.name, w.lat, w.lon, x.depth || '', (groups.find(g => g.k === x.g) || {}).label, x.own ? 'yes' : 'no', x.sys.join('; '), +x.a.toFixed(2), x.nA, +x.b.toFixed(2), x.nB, +x.chg.toFixed(2), +x.rate.toFixed(3)]; })];
+  S.sumCmpCsv = [['source', 'id', 'name', 'lat', 'lon', 'well_depth_ft', 'depth_group', 'supply_well', 'systems', `median_${o.aFrom}_${o.aTo}_ft`, 'years_in_earlier', `median_${o.bFrom}_${o.bTo}_ft`, 'years_in_later', 'water_level_change_ft_plus_rising', 'rate_ft_per_yr_plus_rising'],
+    ...ch.sort((x, y) => y.rate - x.rate).map(x => { const w = WL(x.i); return [w.source, w.id, w.name, w.lat, w.lon, x.depth || '', (groups.find(g => g.k === x.g) || {}).label, x.own ? 'yes' : 'no', x.sys.join('; '), +x.a.toFixed(2), x.nA, +x.b.toFixed(2), x.nB, +NMW.risingRate(x.chg).toFixed(2), +NMW.risingRate(x.rate).toFixed(3)]; })];
 }
 // pumping in the same two periods, by the systems-now grouping
 function renderSumPumpCmp(){
