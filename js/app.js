@@ -759,6 +759,8 @@ function setTiles(){
   if(S.tiles) S.map.removeLayer(S.tiles);
   S.tiles = L.tileLayer(BASEMAPS[k], {maxZoom: k === 'topo' || k === 'imagery' ? 19 : 16, attribution: 'Esri and contributors · NMED · NM OSE · NM Unified Water Data API · U.S. Drought Monitor'}).addTo(S.map); S.tileKey = k;
 }
+// a touch screen: map points take a tap up to 12 px outside their edge, and chart labels close by themselves (see swsTouch)
+const TOUCH = !!(window.matchMedia && matchMedia('(pointer: coarse)').matches) || navigator.maxTouchPoints > 0;
 // triangles (wells with water-level readings) and diamonds (supply wells) drawn on the map's canvas like circle markers, so
 // thousands stay fast; clicks use the circle's radius
 L.Canvas.include({
@@ -794,7 +796,7 @@ function legendKey(){
     <div class="lg-note">Click a diamond or triangle to chart it.</div></div>`;
 }
 function buildMap(){
-  S.map = L.map('map', {preferCanvas: true}).setView([34.4, -106.1], 6); setTiles();
+  S.map = L.map('map', {preferCanvas: true, renderer: L.canvas({tolerance: TOUCH ? 12 : 3})}).setView([34.4, -106.1], 6); setTiles();
   S.map.createPane('refPane'); S.map.getPane('refPane').style.zIndex = 350;   // reference polygons under the markers
   S.layers.ref0 = L.layerGroup().addTo(S.map); S.layers.area = L.layerGroup().addTo(S.map); S.layers.wells = L.layerGroup().addTo(S.map);
   S.layers.sys = L.layerGroup().addTo(S.map); S.layers.focus = L.layerGroup().addTo(S.map); S.layers.ref = L.layerGroup().addTo(S.map);
@@ -1188,9 +1190,12 @@ function renderDetail(){
   const refText = r => { const w = WL(r.i); return `${esc(w.name)} · ${r.own ? 'supply well' : 'nearby, ' + dist(r.d)} · ${w.first.slice(0, 4)}–${w.last.slice(0, 4)}${w.depth ? ' · ' + fmt(w.depth) + ' ft deep' : ''}${w.units.length ? ' · ' + unitTxt(w.units) : ''}${!r.own && DEPTH_WORD[r.sim] ? ' · ' + DEPTH_WORD[r.sim] : ''}${r.own && ownDiff(r) ? ' · depth differs from the supply well' : ''}${!r.own && S.wl[r.i][6] < 3 ? ' · too few readings for a status' : ''}`; };
   const refOpts = refs.map(r => `<option value="${r.i}" ${r.i === S.ref ? 'selected' : ''}>${refText(r)}</option>`).join('');
   const extra = S.refExtra || (S.refExtra = new Set()); [...extra].forEach(i => { if(i === S.ref || !refs.some(r => r.i === i)) extra.delete(i); });
-  const alsoHtml = refs.length > 1 ? `<details class="lv-also noprint" ${extra.size ? 'open' : ''}><summary>Add other wells to the chart <span id="lv-also-n">${extra.size ? '(' + extra.size + ' added)' : `(${refs.length - 1} more within ${Math.max(S.f.radius, 1)} mi)`}</span></summary>
-      <div class="also-list" role="group" aria-label="Wells to add to the chart">${refs.filter(r => r.i !== S.ref).map(r => `<label><input type="checkbox" data-also="${r.i}" ${extra.has(r.i) ? 'checked' : ''}> ${refText(r)}</label>`).join('')}</div>
-      <p class="hint">The status and triggers are for the well chosen above; added wells are drawn for comparison, in their own colours, with the same reading filter. <button type="button" class="linkbtn" id="lv-also-clear" ${extra.size ? '' : 'hidden'}>Remove the added wells</button></p></details>` : '';
+  const others = refs.filter(r => r.i !== S.ref);
+  const alsoHtml = others.length ? `<section class="lv-also noprint" aria-labelledby="lv-also-h">
+      <div class="also-head"><h4 id="lv-also-h">Compare wells on the chart</h4><span class="also-n" id="lv-also-n">${extra.size} of ${others.length} added</span>
+        <span class="spacer"></span><button type="button" class="btn small" id="lv-also-all" ${extra.size === others.length ? 'disabled' : ''}>+ Add all ${others.length}</button><button type="button" class="btn small" id="lv-also-clear" ${extra.size ? '' : 'disabled'}>✕ Clear all</button></div>
+      <p class="hint">Tick wells to draw them on the chart with the one chosen above: its supply wells and the wells within ${Math.max(S.f.radius, 1)} mi. The status and triggers stay with the chosen well; added wells are for comparison, in their own colours, with the same reading filter.</p>
+      <div class="also-list" role="group" aria-label="Wells to add to the chart">${others.map(r => `<label><input type="checkbox" data-also="${r.i}" ${extra.has(r.i) ? 'checked' : ''}> <span>${refText(r)}</span></label>`).join('')}</div></section>` : '';
   const refNow = refs.find(r => r.i === S.ref), wNow = refNow ? WL(refNow.i) : null, dNow = refNow && refNow.own ? ownDiff(refNow) : null;
   const pumpYrs = [...sys._pumpYrs.keys()].sort((a, b) => a - b);
   const dmTxt = sys._dm == null ? (S.droughtErr ? 'not reachable' : 'loading…') : sys._dm < 0 ? 'none this week' : 'D' + sys._dm + ' ' + DM_NAMES[sys._dm];
@@ -1289,9 +1294,11 @@ function renderDetail(){
   ${pumpYrs.length ? stateCmpHtml(sys) : ''}${pumpCmpHtml(sys)}${pumpYrs.length ? pumpChecksHtml(sys) : ''}
   <div id="print-foot">Printed ${today} from the NM Small Water Systems Drought Tool. Sources: NMED Drinking Water Bureau sources; NM Office of the State Engineer Waters-to-Wells records and NMWRRS meter reports; NM Unified Water Data API water levels; U.S. Drought Monitor (NDMC, USDA, NOAA). Triggers are screening values set for planning, not regulatory limits.</div>`;
   if($('lv-ref')) $('lv-ref').addEventListener('change', e => { S.ref = +e.target.value; renderDetail(); });
-  const alsoN = () => { const n = S.refExtra.size, el = $('lv-also-n'); if(el) el.textContent = n ? '(' + n + ' added)' : ''; const c = $('lv-also-clear'); if(c) c.hidden = !n; };
+  const alsoN = () => { const n = S.refExtra.size, tot = el.querySelectorAll('input[data-also]').length, c = $('lv-also-n'); if(c) c.textContent = n + ' of ' + tot + ' added';
+    if($('lv-also-clear')) $('lv-also-clear').disabled = !n; if($('lv-also-all')) $('lv-also-all').disabled = n === tot; };
   el.querySelectorAll('input[data-also]').forEach(inp => inp.addEventListener('change', () => { const i = +inp.dataset.also; inp.checked ? S.refExtra.add(i) : S.refExtra.delete(i); alsoN(); renderLevels(); }));
   if($('lv-also-clear')) $('lv-also-clear').addEventListener('click', () => { S.refExtra.clear(); el.querySelectorAll('input[data-also]').forEach(x => { x.checked = false; }); alsoN(); renderLevels(); });
+  if($('lv-also-all')) $('lv-also-all').addEventListener('click', () => { el.querySelectorAll('input[data-also]').forEach(x => { x.checked = true; S.refExtra.add(+x.dataset.also); }); alsoN(); renderLevels(); });
   document.querySelectorAll('[data-goto="filters"]').forEach(x => x.addEventListener('click', () => { shut('side', false); mview('side'); sideTab('filters'); const f = $('f-dtol'); if(f){ f.scrollIntoView({block: 'center'}); f.focus(); } }));
   $('lv-years').value = String(trig.years);
   $('lv-years').addEventListener('change', e => { setTrig(sys.id, {years: +e.target.value}); renderLevels(); });
@@ -1378,7 +1385,7 @@ async function renderLevels(){
   }
   S.view = {t0, t1: tEnd};
   S.lvChart = new Chart(cv.getContext('2d'), {type: 'line', data: {datasets: ds}, options: {responsive: true, maintainAspectRatio: false, animation: false, parsing: false,
-    plugins: {swsSync: {on: true}, swsShade: {on: !!($('lv-shade') && $('lv-shade').checked)}, legend: {labels: {color: ink, usePointStyle: true, boxWidth: 10, filter: it => !it.text.startsWith('_')}},
+    plugins: {swsSync: {on: true}, swsShade: {on: !!($('lv-shade') && $('lv-shade').checked)}, legend: {labels: {color: ink, usePointStyle: true, boxWidth: 10, filter: (it, d) => !it.text.startsWith('_') && !d.datasets[it.datasetIndex].noLegend}},
       tooltip: {filter: it => !it.dataset.label.startsWith('_'), callbacks: {title: it => it.length ? decLabel(it[0].parsed.x) : '', label: c => `${c.dataset.label}: ${c.parsed.y.toFixed(1)} ft`}}},
     scales: {x: timeAxis(t0, tEnd),
       y: {reverse: true, afterFit: fitY, ticks: {color: muted}, grid: {color: 'rgba(125,136,115,.2)'}, title: {display: true, text: 'Depth to water (ft below land surface)', color: muted}}}}});
@@ -1430,24 +1437,32 @@ async function renderLevels(){
 }
 // the wells added to the chart for comparison: loaded live (each once, shared with the list), drawn in a fixed categorical order of colours
 const ADD_PAL = {light: ['#257de0', '#f47230', '#00b894', '#f2a600', '#ee7fac', '#008a17', '#6a4ce2', '#ec4647'], dark: ['#338ced', '#e76624', '#00a888', '#d28e05', '#e24d8b', '#0aac23', '#9887ef', '#eb6263']};
+const ADD_LEGEND_MAX = 8;   // more added wells than this: their names leave the chart legend (each one's colour is shown in the list instead)
 async function addedWells(sys, trig, token){
   S.extraSeries = [];
-  const ex = [...(S.refExtra || [])].filter(i => i !== S.ref), note = $('lv-also-note'); if(note) note.textContent = '';
+  const ex = [...(S.refExtra || [])].filter(i => i !== S.ref), note = $('lv-also-note'); if(note) note.innerHTML = '';
+  document.querySelectorAll('#pane-levels .also-list .sw').forEach(x => x.remove());
   if(!ex.length || !S.lvChart) return;
-  const pal = ADD_PAL[document.documentElement.dataset.theme === 'dark' ? 'dark' : 'light'], col = k => pal[k % pal.length];
+  const pal = ADD_PAL[document.documentElement.dataset.theme === 'dark' ? 'dark' : 'light'], col = k => pal[k % pal.length], many = ex.length > ADD_LEGEND_MAX;
   ex.forEach((i, k) => { const w = WL(i); [[4, '#fff'], [2, col(k)]].forEach(([wt, c]) => L.circleMarker([w.lat, w.lon], {radius: 8, color: c, weight: wt, fill: false, interactive: false}).addTo(S.layers.ref)); });
   if(note) note.textContent = `Loading ${ex.length} added well${ex.length === 1 ? '' : 's'}…`;
   const res = await Promise.all(ex.map(i => readingsOf(i).then(rs => ({i, rs}), e => ({i, err: String(e.message || e)}))));
   if(token !== S.lvToken || !S.lvChart) return;
-  const t0 = S.view ? S.view.t0 : -Infinity, msg = [];
+  const t0 = S.view ? S.view.t0 : -Infinity, failed = [], noYears = [], noPass = []; let drawn = 0;
   res.forEach(({i, rs, err}, k) => { const w = WL(i), ref = refList(sys).find(r => r.i === i);
-    if(err){ msg.push(`${w.name}: could not be loaded (${err})`); return; }
+    if(err){ failed.push(`${w.name} (${err})`); return; }
     const ser = monthly(rs, trig.dropPumped), sh = ser.filter(p => p.t >= t0 - 1e-9); S.extraSeries.push({i, series: ser});
-    if(!sh.length){ msg.push(`${w.name}: ${ser.length ? 'no readings in the years shown' : 'no readings that pass the reading filter'}`); return; }
-    S.lvChart.data.datasets.push({label: `${w.name} (${ref && ref.own ? 'supply well' : ref ? 'nearby, ' + dist(ref.d) : 'added'})`, data: sh.map(p => ({x: p.t, y: p.v})), borderColor: col(k), backgroundColor: col(k), borderWidth: 1.4, pointRadius: sh.length > 300 ? 0 : 2, tension: 0, order: 4,
+    if(!sh.length){ (ser.length ? noYears : noPass).push(w.name); return; }
+    drawn++;
+    const box = document.querySelector(`#pane-levels .also-list input[data-also="${i}"]`);
+    if(box) box.insertAdjacentHTML('afterend', `<span class="sw" style="background:${col(k)}" title="Its colour on the chart" aria-hidden="true"></span>`);
+    S.lvChart.data.datasets.push({noLegend: many, label: `${w.name} (${ref && ref.own ? 'supply well' : ref ? 'nearby, ' + dist(ref.d) : 'added'})`, data: sh.map(p => ({x: p.t, y: p.v})), borderColor: col(k), backgroundColor: col(k), borderWidth: many ? 1 : 1.4, pointRadius: many || sh.length > 300 ? 0 : 2, tension: 0, order: 4,
       segment: {borderColor: c => (c.p1.parsed.x - c.p0.parsed.x) > 3 ? 'transparent' : undefined}}); });
   S.lvChart.update('none');
-  if(note) note.textContent = (msg.length ? msg.join('; ') + '. ' : '') + `The status is for ${WL(S.ref).name}; the ${ex.length} added well${ex.length === 1 ? ' is' : 's are'} for comparison.`;
+  if(!note) return;
+  const group = (list, what) => list.length ? `<details class="also-miss"><summary>${list.length} ${list.length === 1 ? 'well has' : 'wells have'} ${what}</summary>${list.map(esc).join(', ')}</details>` : '';
+  note.innerHTML = `${drawn} added well${drawn === 1 ? '' : 's'} drawn${many ? ` (their colours are shown in the list above; the legend names only the chosen well when more than ${ADD_LEGEND_MAX} are added)` : ''}. The status is for ${esc(WL(S.ref).name)}; added wells are for comparison.`
+    + group(noYears, 'no readings in the years shown') + group(noPass, 'no readings that pass the reading filter') + group(failed, 'readings that could not be loaded');
 }
 // the pumping data checks for one system: what was checked, what was found, and what was left out
 // ---- pumping compared with the state: the central tendencies of every metered system in a reference group, statewide (whatever is
@@ -1638,6 +1653,16 @@ Chart.register({id: 'swsShade',
       k.fillStyle = hexA(DM_COLORS[cat], cat >= 3 ? .16 : .24); k.fillRect(x0, A.top, Math.max(1, x1 - x0), A.bottom - A.top); });
     k.restore();
   }});
+// On a touch screen a chart's labels (the tooltip and the hover line) close 2 seconds after the finger lifts, and at once on a tap
+// anywhere else; Chart.js leaves them up until the next tap.
+function clearChartTips(){
+  Object.values(Chart.instances).forEach(c => { if(c.tooltip && c.tooltip.getActiveElements().length){ c.tooltip.setActiveElements([], {x: 0, y: 0}); c.setActiveElements([]); c.update('none'); } });
+  if(hover.t != null){ hover.t = null; Object.values(Chart.instances).forEach(c => { if((c.options.plugins.swsSync || {}).on) c.draw(); }); }
+}
+if(TOUCH){ let tipT = null; const onChart = e => { const cv = e.target && e.target.closest ? e.target.closest('canvas') : null; return !!(cv && Chart.getChart(cv)); };
+  document.addEventListener('touchstart', e => { clearTimeout(tipT); if(!onChart(e)) clearChartTips(); }, {passive: true});
+  document.addEventListener('touchend', e => { if(onChart(e)){ clearTimeout(tipT); tipT = setTimeout(clearChartTips, 2000); } }, {passive: true});
+  document.addEventListener('scroll', () => { clearTimeout(tipT); clearChartTips(); }, {passive: true, capture: true}); }
 Chart.register({id: 'swsSync',
   afterEvent(c, args){
     if(!(c.options.plugins.swsSync || {}).on) return;
