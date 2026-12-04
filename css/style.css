@@ -625,3 +625,36 @@ table.sumt tr.tot td{font-weight:700; color:var(--ink-1); border-top:2px solid v
 
 /* the map credits wrap instead of running off a narrow map */
 .leaflet-container .leaflet-control-attribution{max-width:calc(100vw - 80px); white-space:normal; line-height:1.35;}
+
+/* next steps (WaterTAP's four groups) and where to get help */
+#card-next .ns-urgent{margin:0 0 8px; padding:7px 10px; border-radius:7px; border:1.5px solid var(--crit); background:var(--warn-soft); color:var(--ink-1); font-size:12.5px;}
+#card-next .ns-groups{display:grid; grid-template-columns:repeat(auto-fit, minmax(260px, 1fr)); gap:8px 16px; margin:8px 0 4px;}
+#card-next .ns-g h4, #card-next h4.ns-help{margin:4px 0 2px; font-size:12px; text-transform:uppercase; letter-spacing:.03em; color:var(--accent);}
+#card-next ul{margin:2px 0 0; padding-left:18px; font-size:12.5px; line-height:1.5; color:var(--ink-2);}
+#card-next li{margin:2px 0; overflow-wrap:anywhere;}
+#card-next li b{color:var(--ink-1);}
+#card-next .help-list a, #card-next .ns-g a{color:var(--accent);}
+#board-sheet{display:none;}
+@media print{
+  body.board-print > *:not(#board-sheet){display:none !important;}
+  body.board-print #board-sheet{display:block; font-family:var(--font-ui); color:#111; font-size:10.5pt; line-height:1.35;}
+  #board-sheet h1{font-size:17pt; margin:0 0 2px;}
+  #board-sheet h2{font-size:11pt; margin:10px 0 3px; border-bottom:1px solid #999; padding-bottom:1px;}
+  #board-sheet .b-sub{color:#444; font-size:9.5pt; margin-bottom:8px;}
+  #board-sheet .b-boxes{display:grid; grid-template-columns:repeat(3, 1fr); gap:8px;}
+  #board-sheet .b-box{border:1px solid #999; border-radius:6px; padding:6px 8px; break-inside:avoid;}
+  #board-sheet .b-t{font-size:8.5pt; text-transform:uppercase; letter-spacing:.04em; color:#555;}
+  #board-sheet .b-v{font-size:13pt; font-weight:700; margin:2px 0;}
+  #board-sheet .b-d{font-size:9pt; color:#333;}
+  #board-sheet .b-chart{width:100%; max-height:2.6in; object-fit:contain; margin-top:8px; border:1px solid #ccc;}
+  #board-sheet .b-note{font-size:9pt; color:#666; font-style:italic;}
+  #board-sheet .b-next div{margin:2px 0; font-size:9.5pt;}
+  #board-sheet .b-help{font-size:8.5pt; color:#333;}
+  #board-sheet .b-lines i{display:block; border-bottom:1px solid #aaa; height:22px;}
+  #board-sheet .b-notes{white-space:pre-wrap; font-size:11px; margin:2px 0 4px;}
+  #board-sheet .b-foot{margin-top:8px; font-size:7.5pt; color:#666;}
+  @page{margin:0.5in;}
+}
+
+.ns-notes{width:100%; box-sizing:border-box; font:inherit; font-size:13px; padding:6px 8px; border:1px solid var(--border); border-radius:6px; background:var(--surface-1); color:var(--ink-1); resize:vertical;}
+#topbar button.lang-btn{font-size:12px; font-weight:800; letter-spacing:.02em;}

@@ -18,7 +18,7 @@
 <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.css">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link href="https://fonts.googleapis.com/css2?family=Spectral:ital,wght@0,400;0,500;0,600;0,700;1,400&family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600&display=swap" rel="stylesheet">
-<link rel="stylesheet" href="css/style.css?v=2026-12-04b">
+<link rel="stylesheet" href="css/style.css?v=2026-12-04c">
 </head>
 <body>
 
@@ -37,6 +37,7 @@
   </div>
   <button class="icon" id="more-toggle" aria-label="More: copy link, reset all" aria-expanded="false" aria-controls="top-acts">⋯</button>
   <button class="icon" id="theme-toggle" title="Switch light / dark" aria-label="Switch light or dark theme"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="8.5"/><path d="M12 3.5a8.5 8.5 0 0 1 0 17z" class="fill"/></svg></button>
+  <button class="icon lang-btn" id="lang-toggle" title="Ver en español" aria-label="Ver en español" lang="es" data-no-i18n>ES</button>
   <button class="icon" id="help-toggle" title="How the dashboard works and where the data comes from" aria-label="Help">?</button>
 </header>
 
@@ -225,12 +226,14 @@
       <ul>
         <li><b>One well, several records:</b> a well is often recorded under two or three sources (telemetry and hand measurements, NMBGMR and USGS). Records within 10 m of each other are treated as one well when their recorded depths agree (within 10%), or, where a depth is unknown, when their yearly water levels agree (2 or more years in common, median difference 1 ft or less, none over 5 ft) or their names are the same. Such a well is counted once and charted with the readings of all its records (a reading two sources both carry is kept once); the chart-well line names the records. Records whose recorded depths differ are never merged, and pairs that can't be judged stay separate.</li>
         <li><b>One system at a time:</b> choosing a system (in the list or on the map) narrows the Systems tab and the Summary to that system alone, and their CSVs too; the map keeps every system listed so you can pick another. <b>✕ Clear selection</b> (in the system's header, above the list, in the Summary, or <b>✕ Clear</b> on a phone's map) shows every system listed again.</li>
-        <li><b>Several wells on one chart:</b> on the Water levels tab, <b>Add other wells to the chart</b> lists every well within the distance; tick as many as you like. The status and triggers stay with the well chosen above; the added wells are drawn in their own colours, ringed on the map, and included in the readings CSV.</li>
+        <li><b>Several wells on one chart:</b> on the Water levels tab, the <b>Compare wells on the chart</b> box lists the system's other supply wells and every well within the distance; tick as many as you like, or <b>+ Add all</b>, and <b>✕ Clear all</b> takes them off. The status and triggers stay with the well chosen above; the added wells are drawn in their own colours (shown beside each in the list), ringed on the map, and included in the readings CSV. With more than 8 added, their names leave the chart legend so the chart stays readable.</li>
         <li><b>Choosing and viewing:</b> the left panel chooses the systems. <b>Area Filter</b> limits them by place: any number of counties and HUC-10 watersheds (by where the supply wells are), areas you draw on the map and boundary files you upload, together; a system in any of them is listed. <b>Data Filters</b> limits them by name and by what they are: network, mutual domestic, size, type, NMED office, pumping data, monitoring, this week's drought and the water level now. The right panel shows the data: <b>Systems</b> is the list of the systems chosen; <b>Summary</b> sums them up and compares periods; <b>Overview</b>, <b>Water levels</b>, <b>Precipitation</b> and <b>Pumping</b> show the selected system.</li>
         <li><b>Panels:</b> drag a panel's inner edge to resize it (double-click to reset); ‹ and › hide and show them. Sizes are remembered.</li>
         <li><b>On a phone or a narrow tablet</b> (900 px wide or less) the page shows one view at a time: <b>Choose</b> (area and filters), <b>Map</b> and <b>Data</b> (the list, the Summary and the system's tabs), from the bar at the bottom. Tapping a system on the map selects it and shows its name at the foot of the map, with <b>Details</b> to open its tabs; tapping a well charts it. <b>Copy link</b>, <b>Reset all</b> and the data dates are under ⋯ at the top. Wide tables scroll sideways, and in the list the system names stay in place.</li>
         <li><b>Notes by touch:</b> on a touch screen, the notes that show on hover with a mouse show in a bubble: tap a value, label or column heading, or press and hold a button or a row (where a tap does something). Tap anywhere to close it.</li>
         <li><b>Install it on a phone:</b> on an iPhone or iPad, open the site in Safari, tap Share, then <b>Add to Home Screen</b>. On Android, open it in Chrome, tap ⋮, then <b>Install app</b> (or <b>Add to Home screen</b>). It then opens full screen like an app, named "SWS Drought". The data still comes live from the sources, so it needs a connection; the last view opened is kept for when the signal drops.</li>
+        <li><b>Next steps and where to get help</b> (a system's Overview tab): what the tool's findings point to, in the four groups of WaterTAP, the Interstate Stream Commission's planning tool; who to call (NMED, NM Rural Water Association, NM WARN for emergencies, RCAC, the Southwest Environmental Finance Center, the Healy monitoring network); a link to WaterTAP; and a <b>Notes and priorities</b> box kept in this browser. <b>Board summary</b> prints all of it on one page for a board or council.</li>
+        <li><b>Español:</b> the <b>ES</b> button at the top shows the page in Spanish (<b>EN</b> goes back). The next steps, help, board summary and this Help are written in Spanish; the other labels are swapped from a translation table, and system, well and place names stay as recorded.</li>
         <li><b>Map:</b> circles are systems, coloured by monitoring and sized by people served; diamonds are the selected system's supply wells (filled blue when they have water-level readings); triangles are other wells with readings. The legend explains each symbol (click its title to fold it) and turns on every system, service areas, the wells with water levels within the chosen distance of the systems listed (it follows the distance as you change it) and this week's Drought Monitor; county outlines are in the <b>Area Filter</b>. The chosen area is outlined in black. Basemap at the top right.</li>
         <li><b>List:</b> click a column to sort; with a row selected, the up and down arrow keys move through the systems.</li>
         <li><b>Charts:</b> the time charts line up and share one hover line; each has a PNG button and a CSV of its figures. Each card has a "How to read this" note.</li>
@@ -257,7 +260,9 @@
 <!-- Drought Monitor history: data/usdm.js is refreshed every Friday by .github/workflows/drought.yml (tools/build_drought.py) -->
 <script src="https://cdnjs.cloudflare.com/ajax/libs/pako/2.1.0/pako.min.js"></script>
 <script src="data/usdm.js?v=202612022123"></script>
+<script src="js/i18n-es.js?v=2026-12-04d"></script>
+<script src="js/i18n-es-help.js?v=2026-12-04d"></script>
 <script src="js/nm-water-methods.js?v=1.0.0"></script>
-<script src="js/app.js?v=2026-12-04b"></script>
+<script src="js/app.js?v=2026-12-04c"></script>
 </body>
 </html>

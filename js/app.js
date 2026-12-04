@@ -49,6 +49,39 @@ const fmt = (v, d) => v == null || !isFinite(v) ? '–' : (+v).toLocaleString(un
 const dist = m => m < 160 ? Math.round(m) + ' m' : (m / 1609.344).toFixed(m < 16093 ? 1 : 0) + ' mi';
 const cssv = n => getComputedStyle(document.documentElement).getPropertyValue(n).trim();
 const store = {get(k, d){ try{ const v = localStorage.getItem(k); return v ? JSON.parse(v) : d; }catch(e){ return d; } }, set(k, v){ try{ localStorage.setItem(k, JSON.stringify(v)); }catch(e){} }};
+// ---- Spanish. The ES / EN button in the header (or ?lang=es in the address) sets <html lang> and reloads. Sentences that carry
+// figures are written in both languages with tx(); every other label is swapped from js/i18n-es.js as it appears on the page (a
+// MutationObserver), and the Help from js/i18n-es-help.js. System, well and place names are never touched.
+(() => { const q = new URLSearchParams(location.search).get('lang'); if(q === 'es' || q === 'en') store.set('sws-lang', q);
+  if(store.get('sws-lang', 'en') === 'es' && window.SWS_ES && window.SWS_ES.t) document.documentElement.lang = 'es'; })();
+const I18N = {orig: new WeakMap()};
+function esPattern(k){ for(const [re, to] of window.SWS_ES.re || []){ if(re.test(k)) return k.replace(re, to); } return null; }
+function esText(raw){
+  const E = window.SWS_ES, k = raw.replace(/\s+/g, ' ').trim(); if(!k || !E) return null;
+  if(Object.prototype.hasOwnProperty.call(E.t, k)) return E.t[k];
+  if(k.includes(' · ')){ let hit = false; const parts = k.split(' · ').map(p => { const v = Object.prototype.hasOwnProperty.call(E.t, p) ? E.t[p] : esPattern(p); if(v != null){ hit = true; return v; } return p; }); if(hit) return parts.join(' · '); }
+  return esPattern(k);
+}
+function esNode(n){ const v = esText(n.nodeValue); if(v == null || v === n.nodeValue.trim()) return; if(!I18N.orig.has(n)) I18N.orig.set(n, n.nodeValue);
+  n.nodeValue = n.nodeValue.match(/^\s*/)[0] + v + n.nodeValue.match(/\s*$/)[0]; }
+function esAttrs(el){ for(const a of ['title', 'aria-label', 'placeholder']){ const v = el.getAttribute(a); if(v){ const t = esText(v); if(t != null && t !== v) el.setAttribute(a, t); } } }
+const ES_SKIP = 'script,style,code,.leaflet-tile-pane,[data-no-i18n]';
+function esTree(root){
+  if(root.nodeType === 3){ if(root.parentElement && !root.parentElement.closest(ES_SKIP)) esNode(root); return; }
+  if(root.nodeType !== 1 || root.closest(ES_SKIP)) return;
+  if(root.matches('[title],[aria-label],[placeholder]')) esAttrs(root); root.querySelectorAll('[title],[aria-label],[placeholder]').forEach(esAttrs);
+  const w = document.createTreeWalker(root, NodeFilter.SHOW_TEXT); let n; while((n = w.nextNode())){ if(n.parentElement && !n.parentElement.closest(ES_SKIP)) esNode(n); }
+}
+function startSpanish(){
+  if(document.documentElement.lang !== 'es') return;
+  const E = window.SWS_ES; if(E.helpHtml && $('help-body')){ $('help-body').innerHTML = E.helpHtml; if($('help-title')) $('help-title').textContent = E.helpTitle; }
+  document.title = esText(document.title) || document.title;
+  esTree(document.body);
+  const obs = new MutationObserver(ms => { obs.disconnect();
+    for(const m of ms){ if(m.type === 'characterData') esTree(m.target); else if(m.type === 'attributes') esAttrs(m.target); else m.addedNodes.forEach(esTree); }
+    obs.observe(document.body, {subtree: true, childList: true, characterData: true, attributes: true, attributeFilter: ['title', 'aria-label', 'placeholder']}); });
+  obs.observe(document.body, {subtree: true, childList: true, characterData: true, attributes: true, attributeFilter: ['title', 'aria-label', 'placeholder']});
+}
 const today = (d => d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0'))(new Date());   // local, not UTC
 // a request that gives up after `ms` (the water-level API can take half a minute to wake up; a dead service otherwise hangs forever)
 async function fetchT(url, opts, ms){
@@ -478,7 +511,9 @@ function queueLevels(){
   Promise.all([worker(), worker(), worker(), worker()]).then(() => { S.lvlRun = false; scheduleLvl(); if(next()) queueLevels(); });
 }
 function scheduleLvl(){ if(S.lvlT) return; S.lvlT = setTimeout(() => { S.lvlT = null; if(S.sort.k === 'lvl' || S.f.lvlOff.length) renderList(); else { updateLvlCells(); renderFacets(); scheduleSummary(); } }, 500); }
-function updateLvlCells(){ document.querySelectorAll('#list tbody tr[data-id]').forEach(tr => { const s = S.byId.get(tr.dataset.id), td = tr.querySelector('td.lvlc'); if(s && td) td.innerHTML = lvlCell(s); }); }
+function updateLvlCells(){ document.querySelectorAll('#list tbody tr[data-id]').forEach(tr => { const s = S.byId.get(tr.dataset.id), td = tr.querySelector('td.lvlc'); if(s && td) td.innerHTML = lvlCell(s); }); 
+  if(S.sel && $('next-steps') && !S._nsT) S._nsT = requestAnimationFrame(() => { S._nsT = 0; renderNextSteps(); });
+}
 function monCell(s){
   if(s._mon === 'own') return '<span class="tag own" title="One of the system\'s supply wells has water-level readings">supply well</span>';
   if(s._nearest){ const w = WL(s._nearest[0]); return `<span title="No supply well measured. Nearest other well measured in or after ${S.f.since}${s._nearest[2] === 'unit' ? ' in the same geologic unit' : s._nearest[2] === 'similar' ? ' of a similar depth' : s._nearest[2] === 'unknown' ? ' (its depth is unknown)' : ''}: ${esc(w.name)} (${esc(w.source)})${w.depth ? ', ' + fmt(w.depth) + ' ft deep' : ''}, last reading ${esc(w.last)}"><span class="tag near">${dist(s._nearest[1])}</span> <small class="yr">${w.last.slice(0, 4)}</small></span>`; }
@@ -1163,6 +1198,145 @@ function renderNoSel(){
   SYS_TABS.forEach(k => { $('pane-' + k).innerHTML = '<div class="empty"><b>Choose a system</b> in the Systems tab or on the map.</div>'; });
   document.querySelectorAll('#panel-tabs .dtab.sys').forEach(b => { b.classList.add('dis'); b.setAttribute('aria-disabled', 'true'); });
 }
+// ---- next steps: what this tool's findings point to, in the four groups of WaterTAP, the Interstate Stream Commission's Water Technical
+// Assistance Portal (watertap.mainstreamnm.org), and where to get help. WaterTAP picks systems by the same PWS ID but has no link to one
+// system, so the link opens its tool and names the ID to pick. Project names are WaterTAP's own (as shown in the tool, Dec 2026).
+const WATERTAP = 'https://watertap.mainstreamnm.org/tool';
+function lang(){ return document.documentElement.lang === 'es' ? 'es' : 'en'; }
+function tx(en, es){ return lang() === 'es' ? es : en; }   // a sentence in the page's language (Spanish written whole, not word by word)
+const HELP_LINKS = [
+  ['WaterTAP', WATERTAP, 'the Interstate Stream Commission\'s planning tool: projects, programs and policies with cost and time ranges, funding and technical assistance, and a PDF action plan (no account needed)',
+    'la herramienta de planificación de la Comisión Interestatal de Corrientes: proyectos, programas y políticas con rangos de costo y tiempo, financiamiento y asistencia técnica, y un plan de acción en PDF (no requiere cuenta)'],
+  ['NMED Drinking Water Bureau: assistance', 'https://www.env.nm.gov/drinking_water/dwb-assistance/', 'technical, managerial and financial help for public water systems',
+    'ayuda técnica, administrativa y financiera para sistemas públicos de agua', 'Buró de Agua Potable de NMED: asistencia'],
+  ['NMED: water infrastructure projects and funding', 'https://www.env.nm.gov/drinking_water/infrastructure-projects-and-funding/', 'funding programs for drinking water projects',
+    'programas de financiamiento para proyectos de agua potable', 'NMED: proyectos y financiamiento de infraestructura de agua'],
+  ['New Mexico Rural Water Association', 'https://nmrwa.org/', 'free technical and financial assistance and training for operators and boards, (505) 884-1031',
+    'asistencia técnica y financiera gratuita y capacitación para operadores y juntas directivas, (505) 884-1031', 'Asociación de Agua Rural de Nuevo México (NMRWA)'],
+  ['NM WARN', 'https://nmrwa.org/nmwarn/', 'the water and wastewater agency response network, utilities helping utilities in emergencies (reached through NMRWA)',
+    'la red de respuesta de agencias de agua y aguas residuales: sistemas que se ayudan entre sí en emergencias (por medio de NMRWA)'],
+  ['Rural Community Assistance Corporation (RCAC)', 'https://www.rcac.org/', 'technical assistance, training, and guidebooks on funding and small systems',
+    'asistencia técnica, capacitación y guías sobre financiamiento y sistemas pequeños'],
+  ['Southwest Environmental Finance Center, UNM', 'https://swefc.unm.edu/home/', 'asset management, water loss audits and financial sustainability',
+    'gestión de activos, auditorías de pérdidas de agua y sostenibilidad financiera', 'Centro de Finanzas Ambientales del Suroeste, UNM'],
+  ['Healy Collaborative Groundwater Monitoring Network', 'https://geoinfo.nmt.edu/resources/water/cgmn/', 'the NM Bureau of Geology measures water levels in wells at no cost to the owner, mutual domestic systems especially',
+    'el Buró de Geología de NM mide los niveles de agua en pozos sin costo para el dueño, sobre todo en asociaciones mutuas domésticas', 'Red Colaborativa Healy de Monitoreo de Agua Subterránea'],
+];
+const WT_GROUPS = ['Environmental Management', 'Infrastructure', 'Capacity Building and Planning', 'Water Rights'];
+// WaterTAP's own Spanish names for its groups and tasks (watertap.mainstreamnm.org/tool?lang=es)
+const WT_ES = {'Environmental Management': 'Gestión Ambiental', 'Infrastructure': 'Infraestructura', 'Capacity Building and Planning': 'Desarrollo de Capacidades y Planificación', 'Water Rights': 'Derechos de Agua',
+  'Resource Monitoring for Water Availability and Water Quality': 'Monitoreo de Recursos para la Disponibilidad y Calidad del Agua', 'Conservation Planning': 'Planificación de la Conservación',
+  'Growth Plan': 'Plan de Crecimiento', 'Education and Outreach': 'Educación y Divulgación', 'Physical System Maintenance': 'Mantenimiento del Sistema Físico',
+  'Train Staff and Volunteers': 'Capacitar Personal y Voluntarios', 'Add Emergency Water Source': 'Agregar una Fuente de Agua de Emergencia', 'Transfer Water Rights': 'Transferir Derechos de Agua'};
+function wtName(n){ return lang() === 'es' && WT_ES[n] ? WT_ES[n] : n; }
+const LEVEL_WORD_ES = {normal: 'normal', notsig: 'no significativo', watch: 'vigilancia', warning: 'advertencia', critical: 'crítico', old: 'antiguo', nostatus: 'sin estado'};
+const DM_NAMES_ES = ['anormalmente seco', 'sequía moderada', 'sequía severa', 'sequía extrema', 'sequía excepcional'];
+function lvWord(lv){ return (lang() === 'es' ? LEVEL_WORD_ES : LEVEL_WORD)[lv] || lv; }
+function dmName(i){ return (lang() === 'es' ? DM_NAMES_ES : DM_NAMES)[i]; }
+// days of storage: NMED's storage over the average day of the latest metered year (as WaterTAP's "days of water storage")
+function storageDays(sys){
+  if(!sys.store_gal || !(sys._pumpAf > 0)) return null;
+  const perDay = sys._pumpAf * 325851 / 365, d = sys.store_gal / perDay;
+  return {d, partial: !fullyMetered(sys), year: sys._pumpLast};
+}
+function sdTxt(sd){ const v = sd.d < 1 ? fmt(sd.d * 24) + tx(' hours', ' horas') : fmt(sd.d, sd.d < 10 ? 1 : 0) + tx(' days', ' días'); return (sd.partial ? tx('at most about ', 'como máximo unos ') : tx('about ', 'unos ')) + v; }
+function stateGpcdQ(){   // the statewide upper quartile of gallons per person per day, metered community systems in scope, unlikely values left out of the line only
+  if(S._gq != null) return S._gq;
+  const v = S.sys.filter(x => x.type === 'C' && x.pop <= SCOPE_POP && fullyMetered(x) && x._gpcd > 0 && x._gpcd >= PUMP_CHECK.lowGpcd && x._gpcd <= PUMP_CHECK.highGpcd).map(x => x._gpcd);
+  return (S._gq = v.length >= 20 ? {q3: quant(v, .75), med: quant(v, .5), n: v.length} : null);
+}
+function nextSteps(sys){
+  const L = S.lvl.get(sys.id), lv = L && L.level !== 'pending' ? (L.level === 'error' ? 'nostatus' : L.level) : null;
+  const wt = name => `<i>${esc(wtName(name))}</i>`, out = {}; WT_GROUPS.forEach(g => { out[g] = []; });
+  const RM = wt('Resource Monitoring for Water Availability and Water Quality'), well = esc(L && L.i != null ? WL(L.i).name : tx('the well', 'el pozo'));
+  const healyA = `<a href="https://geoinfo.nmt.edu/resources/water/cgmn/" target="_blank" rel="noopener">${tx('Healy Collaborative Groundwater Monitoring Network', 'Red Colaborativa Healy de Monitoreo de Agua Subterránea')}</a>`;
+  const healy = tx(`the NM Bureau of Geology's ${healyA} measures wells at no cost to the owner`, `la ${healyA} del Buró de Geología de NM mide pozos sin costo para el dueño`);
+  // environmental management: monitoring
+  if(sys._mon === 'own' && lv && lv !== 'old' && lv !== 'nostatus')
+    out['Environmental Management'].push(tx(`Water levels are measured in a supply well${L.last ? ' (latest reading ' + esc(L.last) + ')' : ''}, and this tool sets Watch, Warning and Critical thresholds for it: the monitoring and action thresholds WaterTAP's ${RM} asks for. Keep measuring, at least yearly, in the same season.`,
+      `Se mide el nivel del agua en un pozo de suministro${L.last ? ' (última lectura ' + esc(L.last) + ')' : ''}, y esta herramienta le fija umbrales de Vigilancia, Advertencia y Crítico: los umbrales de monitoreo y de acción que pide ${RM} en WaterTAP. Siga midiendo, al menos una vez al año, en la misma temporada.`));
+  else if(sys._mon === 'own')
+    out['Environmental Management'].push(tx(`A supply well has water-level readings, but ${lv === 'old' ? 'the latest is ' + esc(L.last || 'old') + ': measuring has lapsed' : 'too few for a status'}. Resume measuring (WaterTAP: ${RM}); ${healy}.`,
+      `Un pozo de suministro tiene lecturas del nivel del agua, pero ${lv === 'old' ? 'la última es de ' + esc(L.last || 'hace tiempo') + ': se dejó de medir' : 'son muy pocas para dar un estado'}. Vuelva a medir (WaterTAP: ${RM}); ${healy}.`));
+  else
+    out['Environmental Management'].push(tx(`No supply well has water-level readings${sys._mon === 'near' ? '; the status here comes from a well ' + dist(sys._nearest[1]) + ' away' : ''}. Start measuring one (WaterTAP: ${RM}); ${healy}.`,
+      `Ningún pozo de suministro tiene lecturas del nivel del agua${sys._mon === 'near' ? '; el estado aquí viene de un pozo a ' + dist(sys._nearest[1]) : ''}. Empiece a medir uno (WaterTAP: ${RM}); ${healy}.`));
+  // infrastructure: supply at risk, no backup, storage
+  const EWS = wt('Add Emergency Water Source');
+  if(lv === 'critical' || lv === 'warning'){ const w0 = lvWord(lv); out['Infrastructure'].push(tx(`<b>${w0[0].toUpperCase() + w0.slice(1)}</b> water level in ${well} (see Water levels). Plan a backup before it is needed: WaterTAP's ${EWS} (agreements with a neighboring provider, or a pipe connection), and a deeper or new well if the level keeps falling.`,
+      `Nivel del agua en <b>${w0}</b> en ${well} (vea Niveles de agua). Planee un respaldo antes de necesitarlo: ${EWS} en WaterTAP (acuerdos con un proveedor vecino, o una conexión por tubería), y un pozo más profundo o nuevo si el nivel sigue bajando.`)); }
+  else if(lv === 'watch')
+    out['Infrastructure'].push(tx(`<b>Watch</b> water level in ${well}: no action yet; check it again at the next reading.`, `Nivel del agua en <b>vigilancia</b> en ${well}: no hace falta actuar todavía; revíselo en la próxima lectura.`));
+  if(sys.wells.length === 1) out['Infrastructure'].push(tx(`One source on record (NMED): a failure or a falling water level leaves no backup. WaterTAP: ${EWS}.`, `Una sola fuente registrada (NMED): una falla o un nivel del agua en descenso deja al sistema sin respaldo. WaterTAP: ${EWS}.`));
+  const sd = storageDays(sys);
+  if(sd) out['Infrastructure'].push(tx(`Storage holds <b>${sdTxt(sd)}</b> of average use (NMED's ${fmt(sys.store_gal)} gallons over the average metered day of ${sd.year}${sd.partial ? `; only ${sys._nPump} of ${sys.wells.length} supply wells are metered, so real use is higher and the days fewer` : ''}). WaterTAP shows days of storage too.`,
+      `El almacenamiento alcanza para <b>${sdTxt(sd)}</b> de uso promedio (los ${fmt(sys.store_gal)} galones de NMED entre el día promedio medido de ${sd.year}${sd.partial ? `; solo ${sys._nPump} de ${sys.wells.length} pozos de suministro tienen medidor, así que el uso real es mayor y los días son menos` : ''}). WaterTAP también muestra los días de almacenamiento.`));
+  else if(sys.store_gal) out['Infrastructure'].push(tx(`Storage: ${fmt(sys.store_gal)} gallons (NMED); with no metered pumping, the days it lasts can't be worked out here.`, `Almacenamiento: ${fmt(sys.store_gal)} galones (NMED); sin bombeo medido, aquí no se puede calcular cuántos días dura.`));
+  // capacity building and planning: use
+  const q = stateGpcdQ(), CP = wt('Conservation Planning');
+  if(sys._pumpChg != null && sys._pumpChg >= 10) out['Capacity Building and Planning'].push(tx(`Pumping is up ${fmt(sys._pumpChg)}% (latest years against the ones before). WaterTAP: ${CP}, and ${wt('Growth Plan')} if the community is growing.`,
+      `El bombeo subió ${fmt(sys._pumpChg)}% (los años más recientes contra los anteriores). WaterTAP: ${CP}, y ${wt('Growth Plan')} si la comunidad está creciendo.`));
+  if(sys._gpcd > 0 && q && sys._gpcd >= q.q3) out['Capacity Building and Planning'].push(tx(`${fmt(sys._gpcd)} gallons per person per day${sys._gpcd > PUMP_CHECK.highGpcd ? ' (unlikely: check the meter and the population first)' : ''}, in the top quarter of metered small systems statewide (median ${fmt(q.med)}). WaterTAP: ${CP}; ${wt('Physical System Maintenance')} if leaks are a cause.`,
+      `${fmt(sys._gpcd)} galones por persona por día${sys._gpcd > PUMP_CHECK.highGpcd ? ' (poco probable: revise primero el medidor y la población)' : ''}, en el cuarto más alto de los sistemas pequeños con medidor del estado (mediana ${fmt(q.med)}). WaterTAP: ${CP}; ${wt('Physical System Maintenance')} si hay fugas.`));
+  if(sys._pumpAf == null) out['Capacity Building and Planning'].push(tx(`No metered pumping on record, so use can't be compared with the state here. Knowing how much is pumped underpins WaterTAP's ${CP}.`, `No hay bombeo medido registrado, así que aquí no se puede comparar el uso con el del estado. Saber cuánto se bombea es la base de ${CP} en WaterTAP.`));
+  if(sys._dm != null && sys._dm >= 2) out['Capacity Building and Planning'].push(tx(`This week's Drought Monitor: D${sys._dm} ${dmName(sys._dm)}. WaterTAP: ${wt('Education and Outreach')} (conservation messages to customers) and ${CP}.`,
+      `Monitor de Sequía de esta semana: D${sys._dm} ${dmName(sys._dm)}. WaterTAP: ${wt('Education and Outreach')} (mensajes de conservación para los usuarios) y ${CP}.`));
+  out['Water Rights'].push(tx(`This tool has no water-rights data. WaterTAP covers water-rights projects, such as ${wt('Transfer Water Rights')}.`, `Esta herramienta no tiene datos de derechos de agua. WaterTAP cubre proyectos de derechos de agua, como ${wt('Transfer Water Rights')}.`));
+  return {out, lv};
+}
+function helpListHtml(sys){
+  return `<ul class="help-list">${HELP_LINKS.map(([t, u, d, des, tes]) => `<li><a href="${u}${u === WATERTAP && lang() === 'es' ? '?lang=es' : ''}" target="_blank" rel="noopener">${esc(tx(t, tes || t))}</a>: ${esc(tx(d, des || d))}${u === WATERTAP ? tx(` (pick <b>${esc(sys.id)}</b> in its list)`, ` (elija <b>${esc(sys.id)}</b> en su lista)`) : ''}</li>`).join('')}</ul>`;
+}
+// notes and priorities for one system, kept in this browser (like WaterTAP's notes); printed on the Board summary
+function sysNotes(id){ return (store.get('sws-notes', {})[id]) || ''; }
+function setSysNotes(id, t){ const all = store.get('sws-notes', {}); if(t.trim()) all[id] = t; else delete all[id]; store.set('sws-notes', all); }
+function nextStepsHtml(sys){
+  const {out, lv} = nextSteps(sys), urgent = lv === 'critical' || lv === 'warning', wtl = `${WATERTAP}${lang() === 'es' ? '?lang=es' : ''}`;
+  return `${urgent ? `<p class="ns-urgent">${tx(`<b>${lv === 'critical' ? 'Critical' : 'Warning'} water level.</b> Where to get help is listed below; NM WARN is for emergencies.`, `<b>Nivel del agua ${lv === 'critical' ? 'crítico' : 'en advertencia'}.</b> Abajo está dónde pedir ayuda; NM WARN es para emergencias.`)}</p>` : ''}
+    <p class="hint">${tx(`What this tool's findings point to, in the four groups of <a href="${wtl}" target="_blank" rel="noopener">WaterTAP</a>, the Interstate Stream Commission's planning tool (project names in <i>italics</i> are WaterTAP's). Screening, not a plan: the system knows its own needs.${lv ? '' : ' The water-level status is still loading.'}`,
+      `Lo que indican los resultados de esta herramienta, en los cuatro grupos de <a href="${wtl}" target="_blank" rel="noopener">WaterTAP</a>, la herramienta de planificación de la Comisión Interestatal de Corrientes (los nombres de proyectos en <i>cursiva</i> son de WaterTAP). Es una revisión preliminar, no un plan: el sistema conoce sus propias necesidades.${lv ? '' : ' El estado del nivel del agua todavía se está cargando.'}`)}</p>
+    <div class="ns-groups">${WT_GROUPS.map(g => `<div class="ns-g"><h4>${esc(wtName(g))}</h4><ul>${(out[g].length ? out[g] : [tx('Nothing flagged by this tool.', 'Esta herramienta no señala nada.')]).map(x => `<li>${x}</li>`).join('')}</ul></div>`).join('')}</div>
+    <h4 class="ns-help">${tx('Where to get help', 'Dónde pedir ayuda')}</h4>${helpListHtml(sys)}
+    <p class="noprint"><a class="btn small primary" href="${wtl}" target="_blank" rel="noopener">${tx('Open WaterTAP ↗', 'Abrir WaterTAP ↗')}</a> <span class="hint">${tx(`and pick <b>${esc(sys.id)}</b> (${esc(sys.name)}) in its list.`, `y elija <b>${esc(sys.id)}</b> (${esc(sys.name)}) en su lista.`)}</span></p>`;
+}
+function renderNextSteps(){
+  const el = $('next-steps'), sys = S.sel && S.byId.get(S.sel); if(!el || !sys) return;
+  el.innerHTML = nextStepsHtml(sys);
+  if(!S.lvl.get(sys.id)){ const id = sys.id, gen = S.lvlGen; S.lvl.set(id, {level: 'pending'});
+    levelNow(sys).then(r => { if(gen === S.lvlGen){ S.lvl.set(id, r); updateLvlCells(); } }, e => { if(gen === S.lvlGen){ S.lvl.set(id, {level: 'error', err: String(e.message || e)}); updateLvlCells(); } }); }
+}
+// ---- the board summary: one printed page for a board or council (the system, its three statuses, the water-level chart, next steps,
+// where to get help, and room for notes)
+function boardSheetHtml(sys){
+  const L = S.lvl.get(sys.id), lv = L && L.level !== 'pending' ? L.level : null, w = L && L.i != null ? WL(L.i) : null;
+  const sd = storageDays(sys), dmTxt = sys._dm == null ? tx('not loaded', 'no cargado') : sys._dm < 0 ? tx('none this week', 'ninguna esta semana') : 'D' + sys._dm + ' ' + dmName(sys._dm);
+  const usdmA = USDM ? (USDM.c[sys.huc10] ? sys.huc10 : USDM.c[sys.fips] ? sys.fips : null) : null, un = usdmA ? usdmNow(usdmA) : null;
+  const cv = $('lv-canvas'), ch = cv && Chart.getChart(cv); let img = '';
+  if(ch){ try{ img = `<img class="b-chart" alt="${tx('Water levels chart', 'Gráfica de niveles de agua')}" src="${ch.toBase64Image('image/png', 1)}">`; }catch(e){} }
+  const {out} = nextSteps(sys);
+  const box = (t, v, d) => `<div class="b-box"><div class="b-t">${t}</div><div class="b-v">${v}</div><div class="b-d">${d}</div></div>`;
+  return `<h1>${esc(sys.name)}</h1>
+    <div class="b-sub">${esc(sys.id)} · ${esc([sys.city, tx(sys.county + ' County', 'Condado de ' + sys.county)].filter(Boolean).join(', '))} · ${fmt(sys.pop)} ${tx('people', 'personas')} · ${sys.wells.length} ${tx('supply well' + (sys.wells.length === 1 ? '' : 's'), sys.wells.length === 1 ? 'pozo de suministro' : 'pozos de suministro')} · ${tx('prepared', 'preparado el')} ${new Date().toISOString().slice(0, 10)}</div>
+    <div class="b-boxes">
+      ${box(tx('Water level', 'Nivel del agua'), lv ? `<span class="lv ${lv}">${lvWord(lv)}</span>` : '–', w ? `${esc(w.name)} · ${tx('latest reading', 'última lectura')} ${esc(L.last || w.last)}${(() => { const T = S.status && S.ref === L.i ? S.status.trend : null; if(!T) return ''; const r = NMW.risingRate(T.slope); return ` · ${tx('trend', 'tendencia')} ${T.from}–${T.to}: ${r > 0 ? '+' : ''}${fmt(r, 2)} ${tx('ft/yr (+ = rising)', 'pies/año (+ = subiendo)')}${T.p > TREND_P ? tx(', not significant', ', no significativa') : ''}`; })()}` : tx('no well with water-level readings', 'ningún pozo con lecturas del nivel del agua'))}
+      ${box(tx('Drought', 'Sequía'), esc(dmTxt), `${tx('U.S. Drought Monitor', 'Monitor de Sequía de EE. UU.')}${droughtDate() ? tx(', map of ', ', mapa del ') + droughtDate() : ''}${un ? ` · ${esc(USDM.names[usdmA])}: ${fmt(un.pct[1], 0)}% ${tx('in D1 or worse, week of', 'en D1 o peor, semana del')} ${un.date}` : ''}`)}
+      ${box(tx('Pumping', 'Bombeo'), sys._pumpAf == null ? '–' : fmt(sys._pumpAf, 1) + tx(' AF', ' acre-pies'), sys._pumpAf == null ? tx('no metered pumping found', 'no se encontró bombeo medido') : `${sys._pumpLast}${fullyMetered(sys) ? '' : tx(` (${sys._nPump} of ${sys.wells.length} wells metered)`, ` (${sys._nPump} de ${sys.wells.length} pozos con medidor)`)}${sys._gpcd ? ' · ' + fmt(sys._gpcd) + tx(' gal/person/day', ' gal/persona/día') : ''}${sys._pumpChg != null ? ' · ' + (sys._pumpChg > 0 ? '+' : '') + fmt(sys._pumpChg) + tx('% vs earlier years', '% frente a años anteriores') : ''}${sd ? tx(' · storage ', ' · almacenamiento: ') + sdTxt(sd) + tx(' of use', ' de uso') : ''}`)}
+    </div>
+    ${img || `<p class="b-note">${tx('Open the Water levels tab before printing to include the chart.', 'Abra la pestaña Niveles de agua antes de imprimir para incluir la gráfica.')}</p>`}
+    <h2>${tx("Next steps (WaterTAP's four groups)", 'Próximos pasos (los cuatro grupos de WaterTAP)')}</h2>
+    <div class="b-next">${WT_GROUPS.map(g => `<div><b>${esc(wtName(g))}:</b> ${(out[g].length ? out[g] : [tx('Nothing flagged by this tool.', 'Esta herramienta no señala nada.')]).map(x => x.replace(/<a [^>]*>|<\/a>/g, '')).join(' ')}</div>`).join('')}</div>
+    <h2>${tx('Where to get help', 'Dónde pedir ayuda')}</h2>
+    <div class="b-help">${HELP_LINKS.map(([t, u, d, des, tes]) => `<span><b>${esc(tx(t, tes || t))}</b> ${esc(u.replace(/^https:\/\//, '').replace(/\/$/, ''))}${u === WATERTAP ? tx(' (pick ', ' (elija ') + esc(sys.id) + ')' : ''}</span>`).join(' · ')}</div>
+    <h2>${tx('Notes and decisions', 'Notas y decisiones')}</h2>${sysNotes(sys.id) ? `<div class="b-notes">${esc(sysNotes(sys.id))}</div>` : ''}<div class="b-lines"><i></i><i></i>${sysNotes(sys.id) ? '' : '<i></i><i></i>'}</div>
+    <div class="b-foot">${tx('NM Small Water Systems Drought Tool', 'Herramienta de Sequía para Sistemas de Agua Pequeños de NM')} · ${esc(location.origin + location.pathname)} · ${tx('Sources: NMED Drinking Water Bureau; NM OSE well records and meter reports; NM Unified Water Data API water levels; U.S. Drought Monitor. Triggers are screening values for planning, not regulatory limits.', 'Fuentes: Buró de Agua Potable de NMED; registros de pozos y reportes de medidores de la OSE de NM; niveles de agua de la API Unificada de Datos de Agua de NM; Monitor de Sequía de EE. UU. Los umbrales son valores de revisión para planificar, no límites reglamentarios.')}</div>`;
+}
+function printBoard(){
+  const sys = S.sel && S.byId.get(S.sel); if(!sys) return;
+  beforePrint(); let el = $('board-sheet'); if(!el){ el = document.createElement('div'); el.id = 'board-sheet'; document.body.appendChild(el); }
+  setTimeout(() => { el.innerHTML = boardSheetHtml(sys); document.body.classList.add('board-print');
+    const done = () => { document.body.classList.remove('board-print'); window.removeEventListener('afterprint', done); }; window.addEventListener('afterprint', done);
+    setTimeout(() => window.print(), 60); }, 80);
+}
 function renderDetail(){
   const el = $('panel'), sys = S.byId.get(S.sel); if(!sys) return;
   S.view = null; destroyCharts();
@@ -1201,6 +1375,7 @@ function renderDetail(){
   const dmTxt = sys._dm == null ? (S.droughtErr ? 'not reachable' : 'loading…') : sys._dm < 0 ? 'none this week' : 'D' + sys._dm + ' ' + DM_NAMES[sys._dm];
   $('panel-head').innerHTML = `<div class="ph"><div><h2>${esc(sys.name)}</h2><div class="sub">${esc(sys.id)} · ${esc([sys.city, sys.county + ' County'].filter(Boolean).join(', '))}${sys.office ? ' · NMED ' + esc(sys.office) : ''}${sys.type !== 'C' ? ' · ' + esc(TYPE_NAMES[sys.type] || sys.type) + ' system' : ''}${TM.has(sys.id) ? ' · Thornburg Monitoring' : ''}${cands().has(sys.id) ? ' · candidate' : ''}</div></div>
       <div class="spacer"></div><div class="acts noprint"><button class="btn small ${cands().has(sys.id) ? 'on' : ''}" id="btn-cand" title="Mark this system for the project's shortlist of candidate systems (kept in this browser)">${cands().has(sys.id) ? '★ Candidate' : '☆ <span class="dsk">Add to candidates</span><span class="mob-t">Candidate</span>'}</button>
+        <button class="btn small" id="btn-board" title="One printed page for a board or council: the three statuses, the water-level chart, next steps, where to get help, and room for notes">Board<span class="dsk"> summary</span></button>
         <button class="btn small" id="btn-print" title="A printable summary of every tab (or save it as a PDF from the print dialog); it doubles as a data review for the operator">Print<span class="dsk"> summary</span></button>
         <button class="btn small mob-only" id="btn-onmap" title="Show this system on the map">Map</button>
         <button class="btn small" id="btn-unsel" title="Close this system and show every system listed">✕ <span class="dsk">Clear selection</span><span class="mob-t">Clear</span></button></div></div>`;
@@ -1209,12 +1384,16 @@ function renderDetail(){
     <div class="facts">
       <div class="fact"><div class="v">${fmt(sys.pop)}</div><div class="l">people served · ${sys.size} system${sys.mdw ? ' · mutual domestic' : ''}</div></div>
       <div class="fact"><div class="v">${sys.wells.length}</div><div class="l">supply wells and springs (NMED) · ${sys._nOse} matched to an OSE well record · ${sys._nPump} metered</div></div>
-      <div class="fact"><div class="v">${sys.store_gal ? fmt(sys.store_gal) : '–'}</div><div class="l">gallons of storage (NMED)</div></div>
+      <div class="fact"><div class="v">${sys.store_gal ? fmt(sys.store_gal) : '–'}</div><div class="l">gallons of storage (NMED)${(() => { const sd = storageDays(sys); return sd ? ` · ${sdTxt(sd)} of average use in ${sd.year}${sd.partial ? ` (${sys._nPump} of ${sys.wells.length} wells metered)` : ''}` : ''; })()}</div></div>
       <div class="fact"><div class="v">${sys._pumpAf == null ? '–' : (sys._pumpFlags.length ? '<span class="pflag">⚠</span> ' : '') + fmt(sys._pumpAf, 1) + ' AF'}</div><div class="l">${sys._pumpAf == null ? 'no metered pumping found' : 'pumped in ' + sys._pumpLast + (sys._gpcd ? ' · ' + fmt(sys._gpcd) + ' gal/person/day' : '') + (sys._nPump < sys.wells.length ? ' (metered wells only)' : '') + (sys._pumpFlags.length ? '<br>Check: ' + esc(sys._pumpFlags.join('; ')) + ' (Pumping tab)' : '')}</div></div>
       <div class="fact"><div class="v">${dmChip(sys._dm)}</div><div class="l">Drought Monitor: ${esc(dmTxt)}${droughtDate() ? ' (map of ' + droughtDate() + ')' : ''}</div></div>
       <div class="fact"><div class="v"><span class="tag ${sys._mon}">${sys._mon === 'near' ? dist(sys._nearest[1]) : MON_WORD[sys._mon]}</span></div><div class="l">monitoring: ${sys._mon === 'own' ? 'water levels are measured in one of its supply wells' : sys._mon === 'near' ? 'no supply well measured; nearest other well measured in or after ' + S.f.since : esc(gapTxt(sys))}</div></div>
     </div>
   </div>
+  <div class="card" id="card-next"><h3>Next steps and where to get help</h3><div id="next-steps"></div>
+    <h4 class="ns-help"><label for="ns-notes">${tx('Notes and priorities', 'Notas y prioridades')}</label></h4>
+    <textarea id="ns-notes" class="ns-notes" rows="4" placeholder="${tx('Your priorities, decisions and who is doing what. Kept in this browser for this system and printed on the Board summary.', 'Sus prioridades, decisiones y quién hace qué. Se guardan en este navegador para este sistema y se imprimen en el Resumen para la junta.')}">${esc(sysNotes(sys.id))}</textarea>
+    <div class="hint" id="ns-notes-saved" aria-live="polite"></div></div>
   <div class="card">
     <h3>Supply wells and springs<span class="spacer"></span><span class="note noprint">OSE records are matched within ${D.rules.match_m} m, or within ${D.rules.confirm_m} m when the owner names the system and the depth agrees</span></h3>
     <div style="overflow-x:auto"><table class="wells"><thead><tr><th>Supply well (NMED)</th><th>Depth</th><th>OSE well record</th><th>Metered pumping</th><th title="A well with water-level readings at this supply well">Water levels measured</th><th class="noprint">Pump intake</th></tr></thead><tbody>${rows}</tbody></table></div>
@@ -1314,7 +1493,9 @@ function renderDetail(){
   if($('pump-csv')) $('pump-csv').addEventListener('click', () => pumpCsv(sys));
   if($('pump-qc-csv')) $('pump-qc-csv').addEventListener('click', () => downloadCsv(`pumping_checks_${sys.id}.csv`, pumpQcCsv([sys])));
   el.querySelectorAll('[data-png]').forEach(b => b.addEventListener('click', () => savePng(b.dataset.png, sys)));
-  $('btn-print').addEventListener('click', doPrint);
+  $('btn-print').addEventListener('click', doPrint); $('btn-board').addEventListener('click', printBoard); renderNextSteps();
+  { const ta = $('ns-notes'), id = sys.id; let t = null; const save = () => { clearTimeout(t); setSysNotes(id, ta.value); $('ns-notes-saved').textContent = tx('Saved in this browser.', 'Guardado en este navegador.'); };
+    ta.addEventListener('input', () => { clearTimeout(t); t = setTimeout(save, 400); }); ta.addEventListener('blur', save); }
   $('btn-cand').addEventListener('click', () => { setCand(sys.id, !cands().has(sys.id)); renderList(); renderDetail(); });
   $('btn-unsel').addEventListener('click', clearSel); $('btn-onmap').addEventListener('click', () => mview('map'));
   el.querySelectorAll('[data-ref]').forEach(b => b.addEventListener('click', () => { S.ref = +b.dataset.ref; renderDetail(); if(b.closest('#pane-overview')) setTab('levels'); }));
@@ -1405,7 +1586,8 @@ async function renderLevels(){
   if(st.rank != null) why += `<br><span class="hint">For context (not a trigger): deeper than ${fmt(st.rank)}% of the ${st.nBase} ${st.seasonal ? win(lastP.m) + ' ' : ''}readings from ${bYrs}.</span>`;
   if(st.stale) why = `<b>No current status:</b> the latest reading is ${Math.floor(st.ageMonths / 12)} years old (it would have been <i>${esc(LEVEL_WORD[st.levelThen] || st.levelThen)}</i> then).<br>` + why;
   else if(st.ageMonths > 12) why += `<br><span class="up">The latest reading is ${Math.floor(st.ageMonths / 12)} year${st.ageMonths >= 24 ? 's' : ''} old.</span>`;
-  stEl.innerHTML = `<div class="status ${st.level}"><div class="lvl"><i style="background:var(${LEVEL_VAR[st.level]})"></i>${lbl}</div><div class="why">${why}<span id="why-dm"></span><span id="why-precip"></span></div></div>`;
+  stEl.innerHTML = `<div class="status ${st.level}"><div class="lvl"><i style="background:var(${LEVEL_VAR[st.level]})"></i>${lbl}</div><div class="why">${why}<span id="why-dm"></span><span id="why-precip"></span>${st.level === 'critical' || st.level === 'warning' ? `<br><button type="button" class="linkbtn noprint" data-goto-tab="overview">Next steps and where to get help ›</button>` : ''}</div></div>`;
+  stEl.querySelectorAll('[data-goto-tab]').forEach(b => b.addEventListener('click', () => { setTab(b.dataset.gotoTab); const c = $('card-next'); if(c) c.scrollIntoView({block: 'start'}); }));
   whyDm();
   const dot = l => `<span class="dot" style="background:var(${LEVEL_VAR[l]})"></span>`;
   const own = trigOwn(sys.id), base = trigBase();
@@ -1663,6 +1845,10 @@ if(TOUCH){ let tipT = null; const onChart = e => { const cv = e.target && e.targ
   document.addEventListener('touchstart', e => { clearTimeout(tipT); if(!onChart(e)) clearChartTips(); }, {passive: true});
   document.addEventListener('touchend', e => { if(onChart(e)){ clearTimeout(tipT); tipT = setTimeout(clearChartTips, 2000); } }, {passive: true});
   document.addEventListener('scroll', () => { clearTimeout(tipT); clearChartTips(); }, {passive: true, capture: true}); }
+Chart.register({id: 'swsLang', beforeUpdate(c){ if(lang() !== 'es') return;
+  c.data.datasets.forEach(d => { if(typeof d.label === 'string' && !d._es){ const u = d.label.startsWith('_'), v = esText(u ? d.label.slice(1) : d.label); if(v != null) d.label = (u ? '_' : '') + v; d._es = true; } });
+  Object.values(c.options.scales || {}).forEach(a => { if(a && a.title && typeof a.title.text === 'string'){ const v = esText(a.title.text); if(v != null) a.title.text = v; } });
+  const t = c.options.plugins && c.options.plugins.title; if(t && typeof t.text === 'string'){ const v = esText(t.text); if(v != null) t.text = v; } }});
 Chart.register({id: 'swsSync',
   afterEvent(c, args){
     if(!(c.options.plugins.swsSync || {}).on) return;
@@ -2340,7 +2526,7 @@ function afterPrint(){ requestAnimationFrame(resizeCharts); }
 function doPrint(){ beforePrint(); setTimeout(() => window.print(), 80); }
 window.addEventListener('beforeprint', beforePrint); window.addEventListener('afterprint', afterPrint);
 
-function refresh(){ derive(); S.lvl.clear(); S.lvlGen = (S.lvlGen || 0) + 1; renderList(); renderMapSystems(); renderWellsLayer(); if(S.sel) renderDetail(); renderPeek(); }
+function refresh(){ S._gq = null; derive(); S.lvl.clear(); S.lvlGen = (S.lvlGen || 0) + 1; renderList(); renderMapSystems(); renderWellsLayer(); if(S.sel) renderDetail(); renderPeek(); }
 function applyTheme(t){
   document.documentElement.dataset.theme = t; store.set('swsTheme', t);
   const tc = document.querySelector('meta[name="theme-color"]'); if(tc) tc.content = t === 'dark' ? '#171f16' : '#ffffff';
@@ -2393,6 +2579,9 @@ function init(){
 function startUp(){
   applyTheme(store.get('swsTheme', window.matchMedia && matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light'));
   $('theme-toggle').addEventListener('click', () => applyTheme(document.documentElement.dataset.theme === 'dark' ? 'light' : 'dark'));
+  if($('lang-toggle')){ const es = lang() === 'es', b = $('lang-toggle'); b.textContent = es ? 'EN' : 'ES';
+    b.setAttribute('aria-label', es ? 'View in English' : 'Ver en español'); b.title = es ? 'View in English' : 'Ver en español'; b.setAttribute('lang', es ? 'en' : 'es'); b.setAttribute('data-no-i18n', '');
+    b.addEventListener('click', () => { store.set('sws-lang', es ? 'en' : 'es'); const u = new URL(location.href); u.searchParams.delete('lang'); location.replace(u.toString()); }); }
   $('help-toggle').addEventListener('click', () => $('help-modal').classList.remove('hidden'));
   $('help-close').addEventListener('click', () => $('help-modal').classList.add('hidden'));
   $('help-modal').addEventListener('click', e => { if(e.target.id === 'help-modal') $('help-modal').classList.add('hidden'); });
@@ -2487,6 +2676,7 @@ function startUp(){
   window.addEventListener('hashchange', () => { const h = readHash(); if(!h) return; if(h.filters){ syncControls(); prepArea(); syncAreaControls(); drawArea(false); refresh(); redraw(); } if(S.byId.has(h.id) && h.id !== S.sel) select(h.id); });
 }
 // read-only handle for tests
+startSpanish();
 window.__sws = {get S(){ return S; }, mview, compact, setupTips, cands, setCand, status, baseline, monthly, markPumped, select, droughtAt, beforePrint, afterPrint};
 init();
 })();
