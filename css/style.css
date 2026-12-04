@@ -123,6 +123,12 @@ input.mini{width:70px;}
 .area-now b{color:var(--ink-1);}
 .area-now.on{background:var(--accent-soft); border-color:var(--accent);}
 .area-now .spacer{flex:1;}
+.area-list{list-style:none; margin:0; padding:0; width:100%; display:flex; flex-direction:column; gap:3px;}
+.area-list li{display:flex; align-items:center; gap:8px; justify-content:space-between;}
+.area-list li > span{min-width:0; overflow-wrap:anywhere;}
+.area-list .area-rm{flex:none; min-width:24px; min-height:24px; padding:0 4px;}
+.area-acts{display:flex; align-items:center; gap:6px 10px; flex-wrap:wrap; width:100%; border-top:1px solid var(--border); padding-top:6px; margin-top:2px;}
+.area-acts .spacer{flex:1;}
 .side-sum{border-top:1px solid var(--border); padding:9px 14px 11px; font-size:12px; color:var(--ink-2); display:flex; gap:4px 10px; align-items:baseline; flex-wrap:wrap; flex:0 0 auto;}
 .side-sum b{color:var(--ink-1); font-family:var(--font-mono);}
 .side-sum .spacer{flex:1;}

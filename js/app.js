@@ -89,7 +89,7 @@ const S = {sys: D ? D.systems : [], byId: new Map(), wl: D ? D.wl : [], sel: nul
   sort: store.get('swsSort', {k: 'name', dir: 1}),
   f: loadFilters()};
 // the systems are chosen in the left panel: one area (where) and the filters (which); the right panel shows them
-function defaultFilters(){ return {q: '', kind: 'small', mdw: false, size: '', type: '', office: '', pump: '', cand: false, radius: 2, since: 2020, depthTol: 30, unk: false, geo: true, monOff: [], dmOff: [], lvlOff: [], area: null,
+function defaultFilters(){ return {q: '', kind: 'small', mdw: false, size: '', type: '', office: '', pump: '', cand: false, radius: 2, since: 2020, depthTol: 30, unk: false, geo: true, monOff: [], dmOff: [], lvlOff: [], areas: [],
   basemap: 'topo', lay: {all: false, areas: false, wells: false, dm: false, counties: false, huc8: false}}; }
 function loadFilters(){
   const f = Object.assign(defaultFilters(), store.get('swsFilt', {}) || {}, {q: ''}), d = defaultFilters();
@@ -102,29 +102,34 @@ function loadFilters(){
   if(!KINDS.includes(f.kind)) f.kind = d.kind;
   if(!(+f.depthTol >= 0)) f.depthTol = d.depthTol;
   f.unk = f.unk === true; f.geo = f.geo !== false;
-  if(f.area && !(f.area.k && (f.area.v || Array.isArray(f.area.rings)))) f.area = null;
+  if(f.area) f.areas = [f.area]; delete f.area;   // saved when only one area could be chosen
+  f.areas = (Array.isArray(f.areas) ? f.areas : []).filter(a => a && a.k && (a.v || Array.isArray(a.rings)));
+  f.areas.forEach((a, i) => { if(!a.v && !a.id) a.id = 'a' + i; });
   return f;
 }
 function saveFilters(){
   const o = Object.assign({}, S.f); delete o.q;
-  if(o.area && o.area.rings && JSON.stringify(o.area.rings).length > 250000){ o.area = null; if(!S.bigAreaWarned){ S.bigAreaWarned = true; toast('This boundary is too large to remember; it lasts until the page is closed'); } }
+  const big = o.areas.filter(a => a.rings && JSON.stringify(a.rings).length > 250000);
+  if(big.length){ o.areas = o.areas.filter(a => !big.includes(a)); if(!S.bigAreaWarned){ S.bigAreaWarned = true; toast('A boundary is too large to remember; it lasts until the page is closed'); } }
   store.set('swsFilt', o);
 }
-// the view as a link: #<PWS ID>?k=small&mdw=1&r=2&s=2020&z=small&t=C&o=office&p=yes&m=gap&d=none&a=county:35055&cand=1&q=text
+// the view as a link: #<PWS ID>?k=small&mdw=1&r=2&s=2020&z=small&t=C&o=office&p=yes&m=gap&d=none&a=county:35055,huc10:1302020105&cand=1&q=text
 function viewHash(){ const f = S.f, p = new URLSearchParams(); p.set('k', f.kind); p.set('r', f.radius); p.set('s', f.since); p.set('dt', f.depthTol); if(f.unk) p.set('u', 1); if(!f.geo) p.set('g0', 1); if(f.mdw) p.set('mdw', 1);
   if(f.size) p.set('z', f.size); if(f.type) p.set('t', f.type); if(f.office) p.set('o', f.office); if(f.pump) p.set('p', f.pump); if(f.cand) p.set('cand', 1);
   if(f.monOff.length) p.set('m', f.monOff.join(',')); if(f.dmOff.length) p.set('d', f.dmOff.join(',')); if(f.lvlOff.length) p.set('l', f.lvlOff.join(','));
-  if(f.area && f.area.v) p.set('a', f.area.k + ':' + f.area.v); if(f.q) p.set('q', f.q);
+  const av = f.areas.filter(a => a.v); if(av.length) p.set('a', av.map(a => a.k + ':' + a.v).join(',')); if(f.q) p.set('q', f.q);
   return '#' + (S.sel ? encodeURIComponent(S.sel) : '') + '?' + p.toString(); }
 function readHash(){ const h = location.hash.slice(1); if(!h) return null; const [id, q] = h.split('?'); const out = {id: decodeURIComponent(id || '')};
   if(q){ const p = new URLSearchParams(q), f = S.f, d = defaultFilters();
     f.kind = KINDS.includes(p.get('k')) ? p.get('k') : d.kind; f.mdw = p.get('mdw') === '1' || p.get('k') === 'mdw'; f.radius = Math.min(5, +p.get('r') || 2); f.since = +p.get('s') || 2020; f.depthTol = p.has('dt') && +p.get('dt') >= 0 ? Math.min(100, +p.get('dt')) : d.depthTol; f.unk = p.get('u') === '1'; f.geo = p.get('g0') !== '1';
     f.size = p.get('z') || ''; f.type = p.get('t') || ''; f.office = p.get('o') || ''; f.pump = p.get('p') || ''; f.cand = p.get('cand') === '1'; f.q = p.get('q') || '';
     f.monOff = p.get('m') ? p.get('m').split(',') : (p.get('g') === '1' ? ['own', 'near'] : []); f.dmOff = p.get('d') ? p.get('d').split(',') : []; f.lvlOff = p.get('l') ? p.get('l').split(',').map(levelKeyNow) : [];
-    const a = (p.get('a') || '').split(':');
-    if(['county', 'huc8', 'huc10'].includes(a[0]) && a[1]) f.area = {k: a[0], v: a[1]};
-    else if(p.get('c')){ const s = S.sys.find(x => x.county === p.get('c') && x.fips); f.area = s ? {k: 'county', v: s.fips} : null; }   // older links: c=County
-    else if(f.area && f.area.v) f.area = null;
+    const al = (p.get('a') || '').split(',').map(x => x.split(':')).filter(a => ['county', 'huc8', 'huc10'].includes(a[0]) && a[1]).map(a => ({k: a[0], v: a[1]}));
+    const keyset = list => list.filter(a => a.v).map(a => a.k + ':' + a.v).sort().join(',');
+    if(!al.length && p.get('c')){ const s = S.sys.find(x => x.county === p.get('c') && x.fips); if(s) al.push({k: 'county', v: s.fips}); }   // older links: c=County
+    // a link can't carry drawn or uploaded areas: when its counties and watersheds are the ones already chosen here (this page reloaded),
+    // keep the drawn and uploaded ones too; a link to other areas replaces them all
+    f.areas = keyset(al) === keyset(f.areas) ? al.concat(f.areas.filter(a => a.rings)) : al;
     out.filters = true; }
   return out; }
 const SCOPE_POP = 3300;   // the project's scope: EPA very small and small community systems
@@ -496,7 +501,7 @@ function renderList(){
       <td>${monCell(s)}</td>
       <td class="lvlc">${lvlCell(s)}</td>
       <td class="${tr > 0.5 ? 'up' : tr < -0.5 ? 'down' : ''}" title="${s._ref != null ? 'Chart well ' + esc(WL(s._ref).name) + (WL(s._ref).cat ? ', ' + esc(WL(s._ref).cat) : '') : 'No well with readings'}">${tr == null ? '–' : (tr > 0 ? '+' : '') + fmt(tr, 2)}</td>
-      <td>${dmChip(s._dm)}</td></tr>`; }).join('') || `<tr><td colspan="${COLS.length}" class="list-empty">${S.f.kind === 'tm' && !TM.size ? '<b>The Thornburg Monitoring network has no systems yet.</b><br>They will be listed here once their PWS IDs are added to <code>data/thornburg-network.js</code>.' : S.f.area && !S.areaReady ? 'Loading the area…' : 'No systems match this area and these filters.'}</td></tr>`;
+      <td>${dmChip(s._dm)}</td></tr>`; }).join('') || `<tr><td colspan="${COLS.length}" class="list-empty">${S.f.kind === 'tm' && !TM.size ? '<b>The Thornburg Monitoring network has no systems yet.</b><br>They will be listed here once their PWS IDs are added to <code>data/thornburg-network.js</code>.' : S.f.areas.length && !S.areaReady ? 'Loading the area…' : 'No systems match this area and these filters.'}</td></tr>`;
   const gap = rows.filter(s => s._mon === 'gap').length, own = rows.filter(s => s._mon === 'own').length;
   const clearBtn = `<button type="button" class="btn small sel-clear" data-unsel="1" title="Close ${esc(one ? one.name : '')} and show every system listed">✕ Clear selection: show all ${rows.length.toLocaleString()} system${rows.length === 1 ? '' : 's'}</button>`;
   $('cand-n').textContent = cands().size ? '(' + cands().size + ')' : '';
@@ -504,8 +509,8 @@ function renderList(){
     <span title="Monitoring: wells within ${S.f.radius} mi measured in or after ${S.f.since}"><span class="tag own">supply well</span> ${own} · <span class="tag near">nearby only</span> ${rows.length - own - gap} · <span class="tag gap">none</span> ${gap}</span>`;
   $('list-badge').textContent = '(' + shown.length.toLocaleString() + ')'; $('mnav-n').textContent = '(' + shown.length.toLocaleString() + ')';
   $('count').classList.toggle('sel-only', !!one);
-  const a = S.f.area;
-  $('side-sum').innerHTML = `<span><b>${rows.length.toLocaleString()}</b> system${rows.length === 1 ? '' : 's'} · <b>${rows.reduce((t, s) => t + s.pop, 0).toLocaleString()}</b> people${a ? ' · ' + esc(areaName(a)) : ''}</span><span class="spacer"></span><button type="button" class="linkbtn" id="sum-reset" title="All of New Mexico, small community systems, no filters (the map and your candidates, matches and triggers are kept)">Reset area &amp; filters</button><button type="button" class="linkbtn" id="sum-open">Show the list ›</button>`;
+  const al = S.f.areas;
+  $('side-sum').innerHTML = `<span><b>${rows.length.toLocaleString()}</b> system${rows.length === 1 ? '' : 's'} · <b>${rows.reduce((t, s) => t + s.pop, 0).toLocaleString()}</b> people${al.length ? ' · ' + esc(areasName(al)) : ''}</span><span class="spacer"></span><button type="button" class="linkbtn" id="sum-reset" title="All of New Mexico, small community systems, no filters (the map and your candidates, matches and triggers are kept)">Reset area &amp; filters</button><button type="button" class="linkbtn" id="sum-open">Show the list ›</button>`;
   renderFacets(); queueLevels(); scheduleSummary();
 }
 
@@ -534,32 +539,40 @@ function areaName(a){
   if(a.k === 'huc10') return AREA_NAMES[a.v] || 'HUC-10 ' + a.v;
   return a.name || AREA_KIND[a.k];
 }
-function prepArea(){ const a = S.f.area; S.areaPoly = a && a.rings ? a.rings.map(r => ({r, b: bbox(r)})) : null; S.areaReady = true; }
+// The Area Filter holds any number of areas (counties, watersheds, drawn areas, boundary files); a system in any of them is listed.
+function areaKey(a){ return a.k + ':' + (a.v || a.id); }
+function areasName(list){ const n = list.map(areaName); return n.length < 3 ? n.join(' and ') : n.slice(0, -1).join(', ') + ' and ' + n[n.length - 1]; }
+function prepArea(){ S.areaPolys = S.f.areas.filter(a => a.rings).map(a => a.rings.map(r => ({r, b: bbox(r)}))); S.areaReady = true; }
+function inPolys(s, polys){ let c = false; for(const {r, b} of polys) if(s.lon >= b[0] && s.lon <= b[2] && s.lat >= b[1] && s.lat <= b[3] && pointInRing(s.lon, s.lat, r)) c = !c; return c; }
 function inArea(s){
-  const a = S.f.area; if(!a) return true;
-  if(a.k === 'county') return s.fips === a.v;
-  if(a.k === 'huc8') return (s.huc10 || '').startsWith(a.v);
-  if(a.k === 'huc10') return s.huc10 === a.v;
-  if(!S.areaPoly) return true;
-  let c = false; for(const {r, b} of S.areaPoly) if(s.lon >= b[0] && s.lon <= b[2] && s.lat >= b[1] && s.lat <= b[3] && pointInRing(s.lon, s.lat, r)) c = !c;
-  return c;
+  const list = S.f.areas; if(!list.length) return true;
+  for(const a of list){
+    if(a.k === 'county' && s.fips === a.v) return true;
+    if(a.k === 'huc8' && (s.huc10 || '').startsWith(a.v)) return true;
+    if(a.k === 'huc10' && s.huc10 === a.v) return true;
+  }
+  return (S.areaPolys || []).some(p => inPolys(s, p));
 }
-function setArea(a, zoom){
-  S.f.area = a; prepArea(); saveFilters(); syncAreaControls(); if(S.redraw) S.redraw(); drawArea(zoom !== false);
+function setAreas(list, zoom){
+  S.f.areas = list; prepArea(); saveFilters(); syncAreaControls(); if(S.redraw) S.redraw(); drawArea(zoom !== false);
 }
+function addArea(a){ if(!a.v) a.id = Date.now().toString(36) + Math.random().toString(36).slice(2, 5); setAreas(S.f.areas.concat([a])); }
+function removeArea(key){ setAreas(S.f.areas.filter(a => areaKey(a) !== key), false); }
 function syncAreaControls(){
-  const a = S.f.area;
-  $('a-county').value = a && a.k === 'county' ? a.v : ''; $('a-huc8').value = a && a.k === 'huc8' ? a.v : ''; $('a-huc10').value = a && a.k === 'huc10' ? a.v : '';
-  const box = $('area-now'); box.classList.toggle('on', !!a);
-  box.innerHTML = a ? `<span><b>${esc(AREA_KIND[a.k])}:</b> ${esc(areaName(a))}</span><span class="spacer"></span><button type="button" class="linkbtn" id="area-zoom">Zoom to it</button><button type="button" class="linkbtn" id="area-clear">✕ Clear</button>`
+  const list = S.f.areas, on = new Set(list.map(areaKey));
+  ['county', 'huc8', 'huc10'].forEach(k => { const sel = $('a-' + k); sel.value = '';
+    [...sel.options].forEach(o => { if(!o.value) return; const t = o.dataset.t || (o.dataset.t = o.textContent); o.textContent = (on.has(k + ':' + o.value) ? '✓ ' : '') + t; }); });
+  const box = $('area-now'); box.classList.toggle('on', !!list.length);
+  box.innerHTML = list.length ? `<ul class="area-list">${list.map(a => `<li><span><b>${esc(AREA_KIND[a.k])}:</b> ${esc(areaName(a))}</span><button type="button" class="linkbtn area-rm" data-key="${esc(areaKey(a))}" title="Remove this area" aria-label="Remove ${esc(areaName(a))}">✕</button></li>`).join('')}</ul>
+    <div class="area-acts">${list.length > 1 ? `<span>${list.length} areas: systems in any of them</span>` : ''}<span class="spacer"></span><button type="button" class="linkbtn" id="area-zoom">Zoom to ${list.length > 1 ? 'them' : 'it'}</button><button type="button" class="linkbtn" id="area-clear">✕ Clear${list.length > 1 ? ' all' : ''}</button></div>`
     : 'No area chosen: all of New Mexico.';
 }
 function fillAreaOptions(){
   const opt = (v, t) => `<option value="${esc(v)}">${esc(t)}</option>`, sorted = (codes, name) => codes.map(c => [c, name(c)]).sort((x, y) => x[1].localeCompare(y[1]));
   const fips = [...new Set(S.sys.map(s => s.fips).filter(Boolean))], h10 = [...new Set(S.sys.map(s => s.huc10).filter(Boolean))], h8 = [...new Set(h10.map(h => h.slice(0, 8)))];
-  $('a-county').innerHTML = '<option value="">Choose a county…</option>' + sorted(fips, countyName).map(([c, n]) => opt(c, n)).join('');
-  $('a-huc8').innerHTML = '<option value="">Choose a subbasin…</option>' + sorted(h8, c => huc8Names[c] ? huc8Names[c] + ' · ' + c : c).map(([c, n]) => opt(c, n)).join('');
-  $('a-huc10').innerHTML = '<option value="">Choose a watershed…</option>' + sorted(h10, c => AREA_NAMES[c] || c).map(([c, n]) => opt(c, n)).join('');
+  $('a-county').innerHTML = '<option value="">Add a county…</option>' + sorted(fips, countyName).map(([c, n]) => opt(c, n)).join('');
+  $('a-huc8').innerHTML = '<option value="">Add a subbasin…</option>' + sorted(h8, c => huc8Names[c] ? huc8Names[c] + ' · ' + c : c).map(([c, n]) => opt(c, n)).join('');
+  $('a-huc10').innerHTML = '<option value="">Add a watershed…</option>' + sorted(h10, c => AREA_NAMES[c] || c).map(([c, n]) => opt(c, n)).join('');
   return h8;
 }
 async function loadHuc8Names(codes){
@@ -570,14 +583,19 @@ async function loadHuc8Names(codes){
   }catch(e){ console.warn('HUC-8 names', e); }
 }
 async function drawArea(zoom){
-  const g = S.layers.area, a = S.f.area, tok = (S.areaTok = (S.areaTok || 0) + 1); g.clearLayers(); if(!a) return;
-  let gj = null;
-  try{
-    if(a.rings) gj = {type: 'Polygon', coordinates: a.rings};
-    else if(a.k === 'county'){ const all = await geo(COUNTY_URL); gj = {type: 'FeatureCollection', features: (all.features || []).filter(f => String(f.properties.GEOID) === a.v)}; }
-    else gj = await geo(WBD + (a.k === 'huc8' ? 4 : 5) + '/query?where=' + encodeURIComponent(a.k + "='" + a.v + "'") + '&outFields=' + a.k + ',name&outSR=4326&f=geojson&geometryPrecision=4');
-  }catch(e){ console.warn('area outline', e); }
-  if(tok !== S.areaTok || !gj) return;
+  const g = S.layers.area, list = S.f.areas, tok = (S.areaTok = (S.areaTok || 0) + 1); g.clearLayers(); S.areaBounds = null; if(!list.length) return;
+  const feats = list.filter(a => a.rings).map(a => ({type: 'Feature', properties: {}, geometry: {type: 'Polygon', coordinates: a.rings}}));
+  const vals = k => list.filter(a => a.k === k).map(a => a.v);
+  if(vals('county').length){
+    try{ const all = await geo(COUNTY_URL); (all.features || []).forEach(f => { if(vals('county').includes(String(f.properties.GEOID))) feats.push(f); }); }catch(e){ console.warn('county outlines', e); }
+  }
+  for(const [k, layer] of [['huc8', 4], ['huc10', 5]]){
+    const vs = vals(k); if(!vs.length) continue;
+    try{ const j = await geo(WBD + layer + '/query?where=' + encodeURIComponent(k + ' IN (' + vs.map(v => "'" + v + "'").join(',') + ')') + '&outFields=' + k + ',name&outSR=4326&f=geojson&geometryPrecision=4'); feats.push(...(j.features || [])); }
+    catch(e){ console.warn(k + ' outlines', e); }
+  }
+  if(tok !== S.areaTok || !feats.length) return;
+  const gj = {type: 'FeatureCollection', features: feats};
   const line = halo => ({pane: 'refPane', color: halo ? '#fff' : MAPC.ink, weight: halo ? 5 : 2.2, opacity: halo ? .85 : 1, fill: false, interactive: false});
   const h = L.geoJSON(gj, {style: () => line(true)}).addTo(g); L.geoJSON(gj, {style: () => line(false)}).addTo(g);
   S.areaBounds = h.getBounds();
@@ -608,7 +626,7 @@ function finishDraw(){
   const pts = d.pts.filter((p, i) => i === 0 || S.map.distance(p, d.pts[i - 1]) > 1); endDraw();
   if(pts.length < 3){ toast('An area needs at least 3 points'); return; }
   const ring = pts.map(p => [+p.lng.toFixed(5), +p.lat.toFixed(5)]); ring.push(ring[0]);
-  setArea({k: 'draw', name: pts.length + ' points', rings: [ring]});
+  addArea({k: 'draw', name: pts.length + ' points', rings: [ring]});
 }
 // an uploaded boundary: GeoJSON (Polygon, MultiPolygon, features of them) or KML polygons, in longitude/latitude
 // ---- reading a boundary file: KML, KMZ, GeoJSON, shapefile (.zip, or .shp with .prj), CSV, WKT, GPX ---------------------------
@@ -725,7 +743,7 @@ async function loadBoundary(fileList){
   else if(off) throw new Error('its coordinates are projected and there is no .prj to say how; include the .prj (or the zipped shapefile), or save it as longitude/latitude');
   if(rings.some(r => r.some(q => !isFinite(q[0]) || !isFinite(q[1]) || Math.abs(q[0]) > 180 || Math.abs(q[1]) > 90))) throw new Error('its coordinates could not be read as longitude/latitude');
   rings = rings.map(r => r.map(q => [+(+q[0]).toFixed(5), +(+q[1]).toFixed(5)]));
-  setArea({k: 'file', name, rings});
+  addArea({k: 'file', name, rings});
   return name;
 }
 
@@ -2048,7 +2066,7 @@ function renderSummary(){
   S.sumRowsKey = sumRowsKey();
   const rows = listRows(), one = S.sel && S.byId.get(S.sel), o = sumOpt(), b = depthBounds(o.bounds), cy = new Date().getFullYear();
   ['sum-lv-canvas', 'sum-rate-canvas', 'sum-pump-canvas'].forEach(id => { const c = Chart.getChart(id); if(c) c.destroy(); });
-  const a = S.f.area, scope = `${esc({small: 'Small community systems', all: 'All public water systems', tm: 'Thornburg Monitoring'}[S.f.kind])} · ${a ? esc(areaName(a)) : 'all of New Mexico'}${filtCount() ? ` · ${filtCount()} filter${filtCount() === 1 ? '' : 's'}` : ''}`;
+  const al = S.f.areas, scope = `${esc({small: 'Small community systems', all: 'All public water systems', tm: 'Thornburg Monitoring'}[S.f.kind])} · ${al.length ? esc(areasName(al)) : 'all of New Mexico'}${filtCount() ? ` · ${filtCount()} filter${filtCount() === 1 ? '' : 's'}` : ''}`;
   if(!rows.length){ el.innerHTML = `<div class="empty"><b>No systems are listed.</b> ${scope}. Change the area or filters in the left panel.</div>`; return; }
   const yrIn = (id, v, t) => `<input type="number" class="yr" id="${id}" min="1900" max="${cy}" step="1" value="${v}" title="${t}" aria-label="${t}">`;
   el.innerHTML = `<h2 class="sr-only">Summary of the systems listed</h2>
@@ -2387,11 +2405,13 @@ function startUp(){
   let qt = null; $('q').addEventListener('input', e => { clearTimeout(qt); qt = setTimeout(() => { S.f.q = e.target.value; redraw(); }, 150); });
   // area
   const h8 = fillAreaOptions();
-  ['county', 'huc8', 'huc10'].forEach(k => $('a-' + k).addEventListener('change', e => setArea(e.target.value ? {k, v: e.target.value} : null)));
+  ['county', 'huc8', 'huc10'].forEach(k => $('a-' + k).addEventListener('change', e => { const v = e.target.value; e.target.value = ''; if(!v) return;
+    if(S.f.areas.some(a => a.k === k && a.v === v)) removeArea(k + ':' + v); else addArea({k, v}); }));   // picking a chosen one (✓) again removes it
   $('btn-draw').addEventListener('click', startDraw); $('draw-finish').addEventListener('click', finishDraw); $('draw-cancel').addEventListener('click', endDraw);
   $('a-file').addEventListener('change', e => { const fs = [...e.target.files]; e.target.value = ''; if(!fs.length) return; const nm = fs.map(f => f.name).join(' + ');
-    loadBoundary(fs).then(() => toast('Area: ' + nm), err => toast('Could not use ' + nm + ': ' + (err.message || err))); });
-  $('area-now').addEventListener('click', e => { if(e.target.id === 'area-clear') setArea(null); if(e.target.id === 'area-zoom'){ zoomArea(); mview('map'); } });
+    loadBoundary(fs).then(() => toast('Area added: ' + nm), err => toast('Could not use ' + nm + ': ' + (err.message || err))); });
+  $('area-now').addEventListener('click', e => { const b = e.target.closest('button'); if(!b) return;
+    if(b.id === 'area-clear') setAreas([]); else if(b.id === 'area-zoom'){ zoomArea(); mview('map'); } else if(b.classList.contains('area-rm')) removeArea(b.dataset.key); });
   $('side-sum').addEventListener('click', e => { if(e.target.id === 'sum-open'){ setTab('list'); mview('panel'); } if(e.target.id === 'sum-reset') resetChoices(); });
   // the two resets: what is chosen (area, search and filters) and what the map shows (layers, basemap, view)
   const resetChoices = () => {
@@ -2401,8 +2421,8 @@ function startUp(){
   const resetMap = () => {
     endDraw(); S.f.lay = defaultFilters().lay; S.f.basemap = 'topo'; saveFilters();
     document.querySelectorAll('input[data-lay]').forEach(i => { i.checked = false; }); $('basemap').value = 'topo'; setTiles(); renderLayers(); renderMapSystems();
-    if(S.f.area && S.areaBounds) zoomArea(); else S.map.setView([34.4, -106.1], 6);
-    toast('Map reset: layers off, topographic basemap' + (S.f.area ? ', zoomed to the area' : ', all of New Mexico')); };
+    if(S.f.areas.length && S.areaBounds) zoomArea(); else S.map.setView([34.4, -106.1], 6);
+    toast('Map reset: layers off, topographic basemap' + (S.f.areas.length ? ', zoomed to the area' + (S.f.areas.length > 1 ? 's' : '') : ', all of New Mexico')); };
   $('map-reset').addEventListener('click', resetMap);
   document.addEventListener('keydown', e => { if(e.key === 'Escape' && S.drawing) endDraw(); });
   document.querySelector('#list thead').addEventListener('click', e => { const th = e.target.closest('th'); if(!th) return; const k = th.dataset.k; S.sort = {k, dir: S.sort.k === k ? -S.sort.dir : (k === 'name' ? 1 : -1)}; store.set('swsSort', S.sort); renderList(); });
