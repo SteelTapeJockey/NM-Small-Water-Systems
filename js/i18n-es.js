@@ -185,3 +185,5 @@ window.SWS_ES.re.push(
 );
 // a label with a separator at an end ("systems ·") is matched without it
 (() => { const re = window.SWS_ES.re; re.push([/^(.+?) ·$/, (m, a) => { const t = window.SWS_ES.t[a]; return t != null ? t + ' ·' : m; }], [/^· (.+)$/, (m, a) => { const t = window.SWS_ES.t[a]; return t != null ? '· ' + t : m; }]); })();
+Object.assign(window.SWS_ES.t, {'Side by side': 'Lado a lado', 'Layout': 'Disposición', 'The map takes the width': 'El mapa ocupa el ancho', 'The data panel takes the width': 'El panel de datos ocupa el ancho',
+  'The map and the data panel side by side': 'El mapa y el panel de datos lado a lado'});

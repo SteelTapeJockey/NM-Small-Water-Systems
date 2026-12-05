@@ -72,6 +72,25 @@ function esTree(root){
   if(root.matches('[title],[aria-label],[placeholder]')) esAttrs(root); root.querySelectorAll('[title],[aria-label],[placeholder]').forEach(esAttrs);
   const w = document.createTreeWalker(root, NodeFilter.SHOW_TEXT); let n; while((n = w.nextNode())){ if(n.parentElement && !n.parentElement.closest(ES_SKIP)) esNode(n); }
 }
+// the Help: a word typed in its search box keeps only the items that mention it, opening their sections
+function helpSearch(q){
+  const body = $('help-body'), t = q.trim().toLowerCase(); body.classList.toggle('h-searching', !!t);
+  body.querySelectorAll('.h-hide').forEach(e => e.classList.remove('h-hide'));
+  const secs = [...body.querySelectorAll('details.hsec')];
+  if(!t){ secs.forEach(d => { if(d.dataset.was != null){ d.open = d.dataset.was === '1'; delete d.dataset.was; } }); $('help-nores').hidden = true; return; }
+  let any = false;
+  secs.forEach(d => { if(d.dataset.was == null) d.dataset.was = d.open ? '1' : '0';
+    const items = d.querySelectorAll(':scope > ul > li, :scope > p'), inTitle = d.querySelector('summary').textContent.toLowerCase().includes(t); let hit = 0;
+    items.forEach(li => { const m = inTitle || li.textContent.toLowerCase().includes(t); li.classList.toggle('h-hide', !m); if(m) hit++; });
+    d.classList.toggle('h-hide', !hit); d.open = !!hit; if(hit) any = true; });
+  $('help-nores').hidden = any;
+}
+// the header's data-date pills show only when they fit whole (any width, either language); the dates are also under ⋯
+function fitPills(){
+  const pills = ['pill-data', 'pill-dm'].map($).filter(Boolean); pills.forEach(p => p.classList.remove('pill-off'));
+  for(const p of pills){ if(p.offsetParent && p.scrollWidth > p.clientWidth + 1) p.classList.add('pill-off'); else break; }
+  const dm = $('pill-dm'); if(dm && dm.offsetParent && dm.scrollWidth > dm.clientWidth + 1) dm.classList.add('pill-off');
+}
 function startSpanish(){
   if(document.documentElement.lang !== 'es') return;
   const E = window.SWS_ES; if(E.helpHtml && $('help-body')){ $('help-body').innerHTML = E.helpHtml; if($('help-title')) $('help-title').textContent = E.helpTitle; }
@@ -935,7 +954,10 @@ function setupLayout(){
   $('panel-resize').addEventListener('dblclick', () => { panel.style.width = ''; store.set('swsPanelW', null); resizeCharts(); });
   $('side-hide').addEventListener('click', () => shut('side', true)); $('side-show').addEventListener('click', () => shut('side', false));
   $('panel-hide').addEventListener('click', () => shut('panel', true)); $('panel-show').addEventListener('click', () => shut('panel', false));
+  const view0 = store.get('swsView', 'both');   // read first: shut() below saves the view it finds
   if(store.get('swsSideShut', false)) shut('side', true); if(store.get('swsPanelShut', false)) shut('panel', true);
+  if(view0 === 'data') setView('data');
+  S.viewReady = true; syncView();   // from here on, the view is saved as it changes
   document.querySelectorAll('#side .dtab').forEach(b => b.addEventListener('click', () => sideTab(b.dataset.pane)));
   document.querySelectorAll('#panel-tabs .dtab').forEach(b => b.addEventListener('click', () => setTab(b.dataset.pane)));
   sideTab(store.get('swsSideTab', 'area'));
@@ -980,8 +1002,19 @@ function renderPeek(){
   $('pk-sub').textContent = `${fmt(sys.pop)} people · ${sys._mon === 'own' ? 'supply well measured' : sys._mon === 'near' ? 'nearby well ' + dist(sys._nearest[1]) : (sys._recentOut && sys._recentOut.length ? 'no counted well; ' + sys._recentOut.length + ' measured of another depth or unit' : 'nothing measured within ' + S.f.radius + ' mi')}`;
 }
 function shut(which, on){
+  if(which === 'panel' && on) document.body.classList.remove('v-data');   // hiding the data panel can't leave the map hidden too
   document.body.classList.toggle(which + '-shut', on); $(which + '-show').classList.toggle('hidden', !on);
   store.set(which === 'side' ? 'swsSideShut' : 'swsPanelShut', on); if(!on) requestAnimationFrame(resizeCharts);
+  syncView();
+}
+// the layout on a computer, like the Hydrograph Explorer: Map (the map takes the width), Data (the data panel takes the width) or
+// Side by side. The left panel for choosing systems stays in all three. Phones use the bottom bar instead.
+function viewNow(){ return document.body.classList.contains('v-data') ? 'data' : document.body.classList.contains('panel-shut') ? 'map' : 'both'; }
+function syncView(){ const v = viewNow(); document.querySelectorAll('#view-switch button').forEach(b => b.setAttribute('aria-pressed', String(b.dataset.view === v))); if(S.viewReady) store.set('swsView', v); }
+function setView(v){
+  if(!['map', 'data', 'both'].includes(v)) v = 'both';
+  document.body.classList.toggle('v-data', v === 'data'); shut('panel', v === 'map');
+  requestAnimationFrame(() => { if(S.map) S.map.invalidateSize(); resizeCharts(); });
 }
 function sideTab(k){
   if(k !== 'filters') k = 'area';
@@ -2563,7 +2596,7 @@ function setupTips(){
 // ---- start ----------------------------------------------------------------------------------------------------------------------
 // If start-up fails (for example after a browser has kept an older copy of one file, or saved settings an older version wrote),
 // the saved list and layout settings are cleared and the page reloads once; if it fails again the error is shown.
-const SETTINGS_KEYS = ['swsFilt', 'swsSideW', 'swsPanelW', 'swsSideShut', 'swsPanelShut', 'swsSideTab', 'swsTab', 'swsLegendShut', 'swsSort', 'swsSel', 'swsDmArea', 'swsMapH', 'swsMapHidden', 'swsMView'];
+const SETTINGS_KEYS = ['swsFilt', 'swsSideW', 'swsPanelW', 'swsSideShut', 'swsPanelShut', 'swsView', 'swsSideTab', 'swsTab', 'swsLegendShut', 'swsSort', 'swsSel', 'swsDmArea', 'swsMapH', 'swsMapHidden', 'swsMView'];
 function init(){
   try{ startUp(); }
   catch(e){
@@ -2579,6 +2612,12 @@ function init(){
 function startUp(){
   applyTheme(store.get('swsTheme', window.matchMedia && matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light'));
   $('theme-toggle').addEventListener('click', () => applyTheme(document.documentElement.dataset.theme === 'dark' ? 'light' : 'dark'));
+  document.querySelectorAll('#view-switch button').forEach(b => b.addEventListener('click', () => setView(b.dataset.view))); syncView();
+  { let t = 0; const fit = () => { cancelAnimationFrame(t); t = requestAnimationFrame(fitPills); };
+    new ResizeObserver(fit).observe($('topbar')); ['pill-data', 'pill-dm'].forEach(id => new MutationObserver(fit).observe($(id), {childList: true, characterData: true, subtree: true})); fit(); }
+  $('help-body').addEventListener('input', e => { if(e.target.id === 'help-search') helpSearch(e.target.value); });
+  $('help-body').addEventListener('click', e => { const a = e.target.closest('a[data-hsec]'); if(!a) return; e.preventDefault();
+    const d = $(a.dataset.hsec); if(d){ d.open = true; d.scrollIntoView({block: 'start', behavior: 'smooth'}); } });
   if($('lang-toggle')){ const es = lang() === 'es', b = $('lang-toggle'); b.textContent = es ? 'EN' : 'ES';
     b.setAttribute('aria-label', es ? 'View in English' : 'Ver en español'); b.title = es ? 'View in English' : 'Ver en español'; b.setAttribute('lang', es ? 'en' : 'es'); b.setAttribute('data-no-i18n', '');
     b.addEventListener('click', () => { store.set('sws-lang', es ? 'en' : 'es'); const u = new URL(location.href); u.searchParams.delete('lang'); location.replace(u.toString()); }); }
@@ -2661,7 +2700,7 @@ function startUp(){
   $('btn-reset').addEventListener('click', () => {
     endDraw(); S.f = Object.assign(defaultFilters(), {q: ''}); saveFilters(); syncControls();
     ['swsSideW', 'swsPanelW', 'swsLegendShut', 'swsSort'].forEach(k => store.set(k, null)); S.sort = {k: 'name', dir: 1};
-    $('side').style.width = ''; $('panel').style.width = ''; shut('side', false); shut('panel', false);
+    $('side').style.width = ''; $('panel').style.width = ''; document.body.classList.remove('v-data'); shut('side', false); shut('panel', false);
     document.querySelectorAll('input[data-lay]').forEach(i => { i.checked = false; }); $('basemap').value = 'topo'; setTiles();
     prepArea(); syncAreaControls(); drawArea(false); refresh(); renderLayers(); redraw(); mview('map'); toast('Settings reset. Candidates, matches, intake depths and triggers are kept.'); });
   syncControls();

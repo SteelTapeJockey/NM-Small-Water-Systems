@@ -369,7 +369,7 @@ section.lv-also .also-list .sw{flex:0 0 auto; width:12px; height:12px; border-ra
   #pill-dm{display:none;}
   #brand{min-width:0; flex:0 1 auto;} #brand .mark{overflow:hidden; text-overflow:ellipsis;}
 }
-@media screen and (min-width: 901px) and (max-width: 1150px){ #pill-data{display:none;} }
+
 /* the narrow end of the wide layout: a little less for the left panel and the map, so the three still fit */
 @media screen and (min-width: 901px) and (max-width: 1024px){ #side{width:250px;} #mapcol{min-width:170px;} }
 /* touch screens in the wide layout: bigger handles to drag */
@@ -658,3 +658,41 @@ table.sumt tr.tot td{font-weight:700; color:var(--ink-1); border-top:2px solid v
 
 .ns-notes{width:100%; box-sizing:border-box; font:inherit; font-size:13px; padding:6px 8px; border:1px solid var(--border); border-radius:6px; background:var(--surface-1); color:var(--ink-1); resize:vertical;}
 #topbar button.lang-btn{font-size:12px; font-weight:800; letter-spacing:.02em;}
+
+/* the layout switch: Map, Data, Side by side (computers; phones use the bottom bar) */
+.viewsw{display:flex; flex:0 0 auto; margin-left:16px; border:1px solid var(--border); border-radius:8px; overflow:hidden; background:var(--surface-1);}
+.viewsw button{display:flex; align-items:center; gap:6px; padding:6px 12px; font:inherit; font-size:13px; font-weight:650; color:var(--ink-2); background:transparent; border:0; border-right:1px solid var(--border); cursor:pointer; white-space:nowrap;}
+.viewsw button:last-child{border-right:0;}
+.viewsw button:hover{color:var(--ink-1); background:var(--surface-2);}
+.viewsw button[aria-pressed="true"]{color:var(--accent); background:var(--accent-soft); box-shadow:inset 0 -3px 0 var(--accent);}
+.viewsw svg{width:16px; height:16px; fill:none; stroke:currentColor; stroke-width:1.8; stroke-linejoin:round; stroke-linecap:round;}
+@media screen and (max-width: 900px){ .viewsw{display:none;} }
+@media screen and (min-width: 901px) and (max-width: 1280px){ .viewsw button span{display:none;} .viewsw button{padding:6px 10px;} #brand .sub{display:none;} }
+@media screen and (min-width: 901px){
+  body.v-data #mapcol{display:none;}
+  body.v-data #panel{flex:1 1 auto; width:auto !important; max-width:none;}
+  body.v-data #panel-resize{display:none;}
+}
+/* the Help: start here, search, contents, and sections that open and close */
+#help-body .h-start{background:var(--accent-soft); border-radius:8px; padding:8px 14px 10px; margin:12px 0;}
+#help-body .h-start h3{margin:0 0 4px;}
+#help-body .h-start ol{margin:0; padding-left:20px;}
+#help-body .h-start li{margin:3px 0;}
+#help-body .h-tools{margin:8px 0 4px;}
+#help-body .h-search input{width:100%; box-sizing:border-box; padding:8px 10px; font:inherit; font-size:14px; border:1px solid var(--border); border-radius:7px; background:var(--surface-1); color:var(--ink-1);}
+#help-body .h-nores{margin:6px 0; color:var(--ink-2); font-style:italic;}
+#help-body .h-toc{font-size:12.5px; line-height:1.9; margin:6px 0 12px;}
+#help-body .h-toc a{display:inline-block; margin-right:12px; color:var(--accent);}
+#help-body details.hsec{border-top:1px solid var(--border);}
+#help-body details.hsec > summary{cursor:pointer; list-style:none; display:flex; align-items:center; gap:8px; padding:9px 0;}
+#help-body details.hsec > summary::-webkit-details-marker{display:none;}
+#help-body details.hsec > summary::before{content:"\25B8"; color:var(--accent); font-size:12px; transition:transform .15s;}
+#help-body details.hsec[open] > summary::before{transform:rotate(90deg);}
+#help-body details.hsec > summary h3{margin:0; display:inline;}
+#help-body details.hsec[open] > summary{padding-bottom:4px;}
+#help-body.h-searching .h-start, #help-body.h-searching .h-toc{display:none;}
+#help-body .h-hide{display:none !important;}
+/* header with the layout switch: the title keeps its full width; the data-date pills give way (the dates are also under ⋯ and in Help) */
+@media screen and (min-width: 901px){ #brand .sub{display:none;} #topbar .pill{flex:0 1 auto; min-width:0; overflow:hidden; text-overflow:ellipsis;} }
+@media screen and (min-width: 1100px){ #brand{flex:0 0 auto;} }
+#topbar .pill.pill-off{display:none !important;}
