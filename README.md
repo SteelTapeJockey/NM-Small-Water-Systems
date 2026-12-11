@@ -73,6 +73,13 @@ The data file is a script rather than `.json` so the page also works when opened
   unknown depth whose yearly water levels agree (2+ years in common, median difference ≤ 1 ft, none over 5 ft) or whose names are the
   same, and records whose depth was filled in later: 21,300 → 20,967 wells (by depth 67, by water levels 253, by name 13); 657
   records now sit in 584 merged wells. Records whose recorded depths differ are never merged.
+- **Wells listed under a system's ID (Dec 11):** NMBGMR records some network wells with the system's PWS ID as the alternate site ID
+  (WL-0022 is listed under NM3552728, La Joya MDWCA). `tools/link_pws_ids.py` (run by the build after `merge_wells.py`, or alone)
+  makes such a well the supply well when it is within 100 m of one of the system's supply wells. NMBGMR's and NMED's locations differ
+  by 5 to 51 m for these, more than the 5 m place rule, and their depths can disagree (La Joya: 400 ft against 300 ft), so the other
+  rules missed them. It matched 16 wells in 14 systems (Corona, El Creston, Estancia, Hillsboro, La Joya, La Lama, Madrid, Magdalena,
+  Pendaries, Pie Town, Quemado, Reserve, Santa Clara, Sun Valley). Five wells listed under a system but 300 m or more from its supply
+  wells (Pendaries WL-0054 to WL-0056, Questa QU-004, Truth or Consequences HS-002) stay nearby wells under the usual rules.
 - **Left panel (Dec 1):** the tabs are **Area Filter** (draw, county, HUC-10, your own boundary) and **Data Filters** (search and
   everything else). HUC-8 is set aside for now (hidden; the code stays). Boundary files: KML, KMZ, GeoJSON (also with a UTM or NM State
   Plane "crs"), shapefile (.zip, or .shp with .prj), CSV (lon/lat columns, grouped by an id/name/part column, or a WKT column), WKT

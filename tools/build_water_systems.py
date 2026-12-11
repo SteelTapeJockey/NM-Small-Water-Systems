@@ -385,6 +385,12 @@ def main():
         merge_wells.run(os.path.join(here, '..'))
     except Exception as e:
         print('  merging wells by water levels failed:', e, '- run python tools/merge_wells.py later', file=sys.stderr)
+    # then wells NMBGMR lists under a system's PWS ID, near one of its supply wells, are that supply well
+    import link_pws_ids
+    try:
+        link_pws_ids.run(os.path.join(here, '..'))
+    except Exception as e:
+        print('  matching wells by PWS ID failed:', e, '- run python tools/link_pws_ids.py later', file=sys.stderr)
 
 
 def counts(D):

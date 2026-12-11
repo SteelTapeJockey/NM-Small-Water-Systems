@@ -500,7 +500,7 @@ function lvSource(s, i){
   if(i == null) return null;
   const ow = s.own.find(o => o[0] === i);
   if(ow){ const dd = ownDepthDiff(s, ow);
-    return dd ? {t: 'own well, depth differs', unk: true, note: `One of the system's own supply wells by location, but the water-level record says ${fmt(dd.wl)} ft deep and the supply well's record ${fmt(dd.sup)} ft: check that they are the same well`}
+    return dd ? {t: 'own well, depth differs', unk: true, note: `One of the system's own supply wells (${tieTxt(ow)}), but the water-level record says ${fmt(dd.wl)} ft deep and the supply well's record ${fmt(dd.sup)} ft: ${String(ow[2]).startsWith('NMBGMR lists') ? 'one of the two records is likely wrong' : 'check that they are the same well'}`}
       : {t: 'own well', note: 'One of the system\'s own supply wells'}; }
   const o = s.near.find(x => x[0] === i), e = (s._near || []).find(x => x[0] === i);
   const why = !(s._depths || []).length ? 'None of the supply wells has a recorded depth, so the depth of this well could not be compared'
@@ -511,6 +511,8 @@ function lvSource(s, i){
 }
 // a water-level well tied to a supply well by location (within 5 m) or OSE well ID, whose recorded depth is far from the supply well's
 // (more than the depth rule in Data Filters, 30% unless changed): it may be another well at the same spot, or one record is wrong
+// how a water-level well is tied to a supply well: by NMBGMR listing it under the system's PWS ID, by OSE well ID, or by place
+function tieTxt(ow){ const h = String(ow && ow[2] || ''); return h.startsWith('NMBGMR lists') ? 'listed by NMBGMR under this system\'s ID' : h.startsWith('OSE well ID') ? 'tied to it by ' + h : 'tied to it by location'; }
 function ownDepthDiff(s, ow){
   const w = s.wells[ow[3]], sup = w && ((w._ose && w._ose.depth) || w.depth), wl = S.wl[ow[0]][5], tol = (S.f.depthTol > 0 ? S.f.depthTol : 30) / 100;
   return sup > 0 && wl > 0 && Math.abs(wl - sup) > tol * sup ? {sup, wl} : null;
@@ -1437,7 +1439,7 @@ function renderDetail(){
   <div class="card">
     <h3>Water levels and drought triggers<span class="spacer"></span><button class="btn mini noprint" data-png="lv-canvas" title="Save the chart as an image">PNG</button></h3>
     ${refs.length ? `<div class="refpick noprint"><label for="lv-ref">Well to chart</label><select id="lv-ref">${refOpts}</select>
-      ${wNow ? `<span class="ref-info"><span class="tag ${refNow.own ? 'own' : 'near'}">${refNow.own ? 'supply well' : 'nearby'}</span> ${esc(wNow.source)} · ${refNow.own ? esc(refNow.how) : dist(refNow.d) + ' away'} · ${esc(depthTxt(wNow))}${wNow.units.length ? ' · ' + esc(unitTxt(wNow.units)) : ''}${!refNow.own && DEPTH_WORD[refNow.sim] && refNow.sim !== 'unknown' ? ' · ' + DEPTH_WORD[refNow.sim] : ''} · ${fmt(wNow.n)} readings${wNow.twins.length ? ` · <b title="Records within 10 m of the same depth are one well">one well, ${wNow.twins.length + 1} records: ${esc(wNow.source)} ${esc(wNow.name)}${wNow.twins.map(t => `, ${esc(t[0])} ${esc(t[2])} (${fmt(t[3])})`).join('')}</b>` : ''}${dNow ? ` · <b class="up">recorded ${fmt(dNow.wl)} ft deep, the supply well ${fmt(dNow.sup)} ft: check they are the same well</b>` : ''}</span>` : ''}</div>` : ''}
+      ${wNow ? `<span class="ref-info"><span class="tag ${refNow.own ? 'own' : 'near'}">${refNow.own ? 'supply well' : 'nearby'}</span> ${esc(wNow.source)} · ${refNow.own ? esc(refNow.how) : dist(refNow.d) + ' away'} · ${esc(depthTxt(wNow))}${wNow.units.length ? ' · ' + esc(unitTxt(wNow.units)) : ''}${!refNow.own && DEPTH_WORD[refNow.sim] && refNow.sim !== 'unknown' ? ' · ' + DEPTH_WORD[refNow.sim] : ''} · ${fmt(wNow.n)} readings${wNow.twins.length ? ` · <b title="Records within 10 m of the same depth are one well">one well, ${wNow.twins.length + 1} records: ${esc(wNow.source)} ${esc(wNow.name)}${wNow.twins.map(t => `, ${esc(t[0])} ${esc(t[2])} (${fmt(t[3])})`).join('')}</b>` : ''}${dNow ? ` · <b class="up">recorded ${fmt(dNow.wl)} ft deep, the supply well ${fmt(dNow.sup)} ft: ${String(refNow.how).startsWith('NMBGMR lists') ? 'one of the two records is likely wrong' : 'check they are the same well'}</b>` : ''}</span>` : ''}</div>` : ''}
     ${alsoHtml}
     ${depthNote(sys)}
     <div class="tools noprint">
@@ -1609,7 +1611,7 @@ async function renderLevels(){
   const bYrs = (trig.baseFrom || trig.baseTo) ? `${trig.baseFrom || 'start'}–${trig.baseTo || 'end'}` : 'the whole record';
   const dd = ref && ref.own ? (o => o ? ownDepthDiff(sys, o) : null)(sys.own.find(x => x[0] === i)) : null;
   let why = `<b>Latest reading:</b> ${esc(lastP.last)}, ${fmt(lastP.v, 1)} ft below land surface at ${esc(w.name)}${ref && ref.own ? ' (one of the system\'s supply wells)' : ref ? ', a nearby well ' + dist(ref.d) + ' from the system' : ''}.`
-    + (dd ? ` <b>Check:</b> this water-level well is tied to the supply well by location, but its record says ${fmt(dd.wl)} ft deep and the supply well's ${fmt(dd.sup)} ft; they may be different wells, or one record is wrong.` : '');
+    + (dd ? ` <b>Check:</b> this water-level well is the supply well (${tieTxt(sys.own.find(x => x[0] === i))}), but its record says ${fmt(dd.wl)} ft deep and the supply well's ${fmt(dd.sup)} ft; ${String((sys.own.find(x => x[0] === i) || [])[2]).startsWith('NMBGMR lists') ? 'one of the two records is likely wrong.' : 'they may be different wells, or one record is wrong.'}` : '');
   const T = st.trend, part = l => l ? ` → <b>${esc(LEVEL_WORD[l] || l)}</b>` : '';
   if(T) why += `<br><b>Trend, last ${trig.trendYears} years:</b> ${T.slope > 0 ? 'falling' : 'rising'} ${fmt(Math.abs(T.slope), 2)} ft/yr (${T.from}–${T.to}${T.ext ? `, reaching back past ${trig.trendYears} years to have 6 readings` : ''}, ${T.n} monthly values, Theil-Sen; Mann-Kendall p = ${T.p < .001 ? '<0.001' : T.p.toFixed(3)} ${T.n >= 8 ? ` (allowing for neighbouring readings being alike${T.f > 1.05 ? ', which made the test ' + fmt(T.f, 1) + ' times as demanding' : ''})` : ' (too few readings to allow for neighbouring readings being alike)'}${T.p > TREND_P ? ', not statistically significant: it needs p ≤ ' + TREND_P : ''})${part(st.trendLevel)}.${st.thin ? ` <b>Few readings:</b> this rate rests on only ${T.n} readings (the page marks a Warning or Critical status from fewer than ${THIN_N}). Treat it as a lead to check with a visit or another reading, not as a finding.` : ''}${st.trendLevel === 'notsig' ? ` The rate is past the <i>${esc(LEVEL_WORD[st.trendRate])}</i> limit, but the readings are too scattered (or too few) to be sure the water is really falling at that rate. It could be a real decline: more readings, or a longer record, will tell.` : ''}`;
   else why += `<br><b>Trend:</b> too few readings (6 monthly values over at least 3 years are needed, within ${2 * trig.trendYears} years at most).`;
