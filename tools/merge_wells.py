@@ -6,6 +6,8 @@ Water-level records within 10 m of each other are the same well when
       - their yearly water levels agree: 2 or more years in common, median difference 1 ft or less, none over 5 ft, or
       - their names are the same (letters and digits only, ignoring a trailing telemetry number such as "-1091585").
 Two records whose recorded depths differ by more than 10% are never merged. Pairs that can't be judged stay separate.
+And, whatever the distance up to ID_MAX_M and whatever the depths, a record is merged with the one its own ID names: NMBGMR records
+that give a USGS site ID (the API's usgs_site_id) are the same well as that USGS-NWIS record (read live from the API).
 
 The well keeps the place, name and depth of the record with the most readings (or another record's depth when it has none);
 its reading count and dates cover all its records; row[12] lists the other records [source, id, name, readings]. The systems'
@@ -13,10 +15,25 @@ own and nearby wells, the filled depths and units, and data/levels-annual.js are
 
 Run by build_water_systems.py after build_levels; can be run alone:  python tools/merge_wells.py
 """
-import json, math, os, re, statistics, sys
+import json, math, os, re, statistics, sys, urllib.request
 
 TWIN_M, TWIN_DEPTH = 10, 0.10
 LEVEL_FT, LEVEL_MAX_FT, LEVEL_YEARS = 1.0, 5.0, 2
+ID_MAX_M = 1000   # records that name each other by ID are one well when within this (further apart is reported, not merged)
+IDS_API = 'https://weaver-api.newmexicowaterdata.org/collections/nm_waterlevels_summary/items?f=json&skipGeometry=true&limit=5000&offset={}&properties=source,id,usgs_site_id'
+
+
+def id_pairs():
+    """(NMBGMR id, USGS-NWIS id) for every NMBGMR record that names a USGS site"""
+    out, off = [], 0
+    while True:
+        with urllib.request.urlopen(urllib.request.Request(IDS_API.format(off), headers={'User-Agent': 'nm-small-water-systems'}), timeout=300) as r:
+            fs = json.load(r).get('features', [])
+        for f in fs:
+            p = f['properties']; u = re.sub(r'\D', '', str(p.get('usgs_site_id') or ''))
+            if u and p['source'] != 'USGS-NWIS': out.append(((p['source'], str(p['id'])), ('USGS-NWIS', 'USGS-' + u)))
+        if len(fs) < 5000: return out
+        off += len(fs)
 
 
 def metres(a, b):
@@ -48,7 +65,21 @@ def run(root):
     def find(i):
         while parent[i] != i: parent[i] = parent[parent[i]]; i = parent[i]
         return i
-    grid, why = {}, {'depth': 0, 'levels': 0, 'name': 0}
+    grid, why = {}, {'depth': 0, 'levels': 0, 'name': 0, 'usgs id': 0}
+    # records that name each other by ID
+    key = {}
+    for i, r in enumerate(WL):
+        key[(r[0], r[1])] = i
+        for t in (r[12] if len(r) > 12 and r[12] else []): key[(t[0], str(t[1]))] = i
+    try: pairs = id_pairs()
+    except Exception as e: pairs = []; print('  merge_wells: USGS site IDs could not be read (' + str(e) + '); merging without them', file=sys.stderr)
+    far = []
+    for a, b in pairs:
+        i, j = key.get(a), key.get(b)
+        if i is None or j is None or find(i) == find(j): continue
+        if metres(WL[i], WL[j]) > ID_MAX_M: far.append(f'{a[1]}/{b[1]} {metres(WL[i], WL[j]):.0f} m'); continue
+        why['usgs id'] += 1; parent[find(j)] = find(i)
+    if far: print(f'  merge_wells: {len(far)} pairs name each other by ID but are more than {ID_MAX_M} m apart, left separate: ' + ', '.join(far[:20]))
     for i, r in enumerate(WL): grid.setdefault((int(r[3] * 2000), int(r[4] * 2000)), []).append(i)
     for i, A in enumerate(WL):
         a, b = int(A[3] * 2000), int(A[4] * 2000)
@@ -119,10 +150,10 @@ def run(root):
         s['own'] = sorted(own.values(), key=lambda r: new[r[0]][0][8], reverse=True)
         s['near'] = sorted(near.values(), key=lambda r: r[1])
     D['wl'] = [row for row, g, rep in new]
-    D['twin_rule'] = {'metres': TWIN_M, 'depth_share': TWIN_DEPTH, 'levels_ft': LEVEL_FT, 'levels_max_ft': LEVEL_MAX_FT, 'levels_years': LEVEL_YEARS, 'same_name': True}
+    D['twin_rule'] = {'metres': TWIN_M, 'depth_share': TWIN_DEPTH, 'levels_ft': LEVEL_FT, 'levels_max_ft': LEVEL_MAX_FT, 'levels_years': LEVEL_YEARS, 'same_name': True, 'usgs_id_max_m': ID_MAX_M}
     L['wells'] = LN; L['wl_n'] = len(D['wl']); L['wl_gen'] = D.get('gen')
     write_js(dpath, 'systems', D, 'build_water_systems.py'); write_js(lpath, 'levels', L, 'build_levels.py')
-    print(f"  merge_wells: {len(WL)} wells -> {len(new)}; joined by depth {why['depth']}, by water levels {why['levels']}, by name {why['name']}")
+    print(f"  merge_wells: {len(WL)} wells -> {len(new)}; joined by depth {why['depth']}, by water levels {why['levels']}, by name {why['name']}, by USGS site ID {why['usgs id']}")
     return D
 
 

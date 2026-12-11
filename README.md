@@ -80,6 +80,20 @@ The data file is a script rather than `.json` so the page also works when opened
   rules missed them. It matched 16 wells in 14 systems (Corona, El Creston, Estancia, Hillsboro, La Joya, La Lama, Madrid, Magdalena,
   Pendaries, Pie Town, Quemado, Reserve, Santa Clara, Sun Valley). Five wells listed under a system but 300 m or more from its supply
   wells (Pendaries WL-0054 to WL-0056, Questa QU-004, Truth or Consequences HS-002) stay nearby wells under the usual rules.
+- **Every ID cross-referenced (Dec 11):** `tools/cross_ids.py` (run by the build after `link_pws_ids.py`, or alone; it repeats until
+  nothing changes) follows the IDs the sources share, in every direction, after the matches by place:
+  NMBGMR's OSE well IDs both ways (a water-level well whose OSE number is a supply well's OSE record is that supply well, within 1 km;
+  a supply well with no OSE record takes the one its water-level well names, so La Joya's WELL #1 now has RG-32310, owner La Joya
+  MDWCA, 402 ft, metered); OSE numbers in NMED's own source names ("WELL #4 (H-787)"; the build now keeps NMED's local name as
+  `local`); and the OSE Meter Harvester's well-to-OSE crosswalk (`../OSE_Meter_Harvester/well_pod_match/well_pod_crosswalk.csv`,
+  when it is there: links by ID at high or medium confidence, by place and depth at high). `merge_wells.py` also merges NMBGMR records
+  with the USGS site they name (138 wells; 3 pairs more than 1 km apart are left separate). OSE numbers are compared as OSE writes
+  them, separators ignored (H-00685-S2 = H-00685-S-2); an ID not in OSE's list is never guessed (its file's records near the well are
+  listed as candidates). Only an exact ID (NMBGMR's own, or the crosswalk's ID_EXACT or ID_TYPO) moves a water-level well already
+  tied to a supply well by place. Dec 11 run: 60 water-level wells became a system's own supply well, 43 supply wells got their OSE
+  record (22 via their water-level well, 21 from NMED's names), 5 wells moved to the right supply well (Quemado's WL-0017 and WL-0018
+  were swapped), 23 IDs not in OSE's list and 3 disagreements are listed at the end of Well matches (CSV) (`D['id_review']`). Then
+  `pumping_qc.py` was re-run with the harvest so the newly matched metered records have pumping (28 of 30).
 - **Left panel (Dec 1):** the tabs are **Area Filter** (draw, county, HUC-10, your own boundary) and **Data Filters** (search and
   everything else). HUC-8 is set aside for now (hidden; the code stays). Boundary files: KML, KMZ, GeoJSON (also with a UTM or NM State
   Plane "crs"), shapefile (.zip, or .shp with .prj), CSV (lon/lat columns, grouped by an id/name/part column, or a WKT column), WKT

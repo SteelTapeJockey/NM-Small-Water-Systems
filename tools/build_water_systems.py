@@ -155,7 +155,7 @@ def main():
                                      'city': (f.get('D_PRIN_CITY_SVD_NM') or '').title(), 'pop': int(f.get('D_POPULATION_COUNT') or 0),
                                      'store_gal': num(f.get('D_TTL_STOR_CAP_MSR')), 'prim': f.get('D_FED_PRIM_SRC_CD') or '', 'type': f.get('D_PWS_FED_TYPE_CD') or '',
                                      'office': (f.get('OFFICE') or '').title(), 'wells': []})
-        s['wells'].append({'name': (f.get('FACILITY_NAME') or '').strip(), 'fid': f.get('ST_ASGN_IDENT_CD') or '', 'type': f.get('FACILITY_TYPE') or '',
+        s['wells'].append({'name': (f.get('FACILITY_NAME') or '').strip(), 'local': (f.get('TINWSF_LOCAL_NAME') or '').strip(), 'fid': f.get('ST_ASGN_IDENT_CD') or '', 'type': f.get('FACILITY_TYPE') or '',
                            'water': f.get('WATER_TYPE_CODE') or '', 'avail': f.get('AVAILABILITY_CODE') or '',
                            'lat': round(f['LAT'], 6), 'lon': round(f['LON'], 6), 'depth': num(f.get('DEPTH_OF_WELL')),
                            'swl': num(f.get('STATIC_WATER_LEVEL')), 'swl_date': datetime.datetime.fromtimestamp(f["DATA_COLLECTION_DT"] / 1000, datetime.timezone.utc).date().isoformat() if f.get('DATA_COLLECTION_DT') else ''})
@@ -391,6 +391,12 @@ def main():
         link_pws_ids.run(os.path.join(here, '..'))
     except Exception as e:
         print('  matching wells by PWS ID failed:', e, '- run python tools/link_pws_ids.py later', file=sys.stderr)
+    # then every ID the sources share: NMBGMR's OSE well IDs both ways, OSE numbers in NMED's names, the Meter Harvester's crosswalk
+    import cross_ids
+    try:
+        cross_ids.run_all(os.path.join(here, '..'))
+    except Exception as e:
+        print('  cross-referencing IDs failed:', e, '- run python tools/cross_ids.py later', file=sys.stderr)
 
 
 def counts(D):

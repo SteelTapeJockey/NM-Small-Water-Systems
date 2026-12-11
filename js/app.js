@@ -1389,7 +1389,7 @@ function renderDetail(){
       <td class="m">${o && o.pump ? lastPump(o) : (o && o.metered ? '<span style="color:var(--muted)">metered, no readings</span>' : '–')}</td>
       <td>${w._own.length ? w._own.map(i => `<button class="linkbtn" data-ref="${i}" title="Show its readings in the chart">${esc(WL(i).name)}</button>`).join(', ') : '<span style="color:var(--muted)">no</span>'}</td>
       <td class="noprint"><input type="number" data-intake="${wi}" aria-label="Pump intake depth for ${esc(w.name || 'supply well')}, ft" value="${intake == null ? '' : intake}" placeholder="ft" title="Pump intake depth, ft below land surface, from the operator. Left blank, nothing is guessed: the bottom of the screen (or of the well) is used instead and labelled as such."></td></tr>`;
-    if(open.has(key)) cands.forEach(c => { h += `<tr class="cand"><td colspan="2">${fmt(c.m)} m away${c.owner_match ? ' · <b>owner matches</b>' : ''}${c.depth_match ? ' · <b>depth matches</b>' : ''}</td>
+    if(open.has(key)) cands.forEach(c => { h += `<tr class="cand"><td colspan="2">${fmt(c.m)} m away${c.owner_match ? ' · <b>owner matches</b>' : ''}${c.depth_match ? ' · <b>depth matches</b>' : ''}${c.id_note ? ' · <b>' + esc(c.id_note) + '</b>' : ''}</td>
         <td><span class="m">${esc(c.pod)}</span> <small>${esc([c.owner, c.use, c.depth ? fmt(c.depth) + ' ft deep' : '', screens(c), c.plss ? 'PLSS-located' : ''].filter(Boolean).join(' · '))}</small></td>
         <td class="m">${c.pump ? lastPump(c) : '–'}</td><td colspan="2" class="noprint"><button class="btn mini" data-accept="${wi}" data-pod="${esc(c.pod)}">This is the well</button></td></tr>`; });
     return h;
@@ -2166,6 +2166,10 @@ function matchesCsv(){
     rows.push([s.id, s.name, w.name, w.fid, w.lat, w.lon, w.depth, w.swl, w.swl_date, o ? o.pod : '', o ? o.how : 'none', o ? o.m : '', o ? o.owner : '', o ? o.use : '',
       o ? o.depth : '', o ? o.ptop : '', o ? o.pbot : '', o ? (o.plss ? 'yes' : 'no') : '', o && o.pump ? o.pump.map(p => p[0]).join(' ') : '', w._own.map(i => WL(i).name).join('; '),
       ch ? (ch.pod === null ? 'rejected' : 'accepted ' + ch.pod) : '']); }));
+  // what cross-referencing the IDs found to check: IDs not in OSE's list, IDs that disagree with a match, wells moved (tools/cross_ids.py)
+  const ids = new Set(listRows().map(s => s.id)), rev = ((window.SWS_DATA.systems || {}).id_review || []).filter(r => ids.has(r.system));
+  if(rev.length){ rows.push([]); rows.push(['# ID cross-reference review: OSE numbers given by NMBGMR, NMED or the OSE Meter Harvester crosswalk that need a look']);
+    rows.push(['pws_id', 'system_name', 'note']); rev.forEach(r => rows.push([r.system, (S.byId.get(r.system) || {}).name || '', r.what])); }
   downloadCsv('small_water_systems_well_matches_' + today + '.csv', rows);
 }
 function levelsCsv(){
