@@ -696,3 +696,15 @@ table.sumt tr.tot td{font-weight:700; color:var(--ink-1); border-top:2px solid v
 @media screen and (min-width: 901px){ #brand .sub{display:none;} #topbar .pill{flex:0 1 auto; min-width:0; overflow:hidden; text-overflow:ellipsis;} }
 @media screen and (min-width: 1100px){ #brand{flex:0 0 auto;} }
 #topbar .pill.pill-off{display:none !important;}
+/* Background card and drought impacts (Public Water Data Catalog datasets) */
+.bg-grid{display:grid; grid-template-columns:repeat(auto-fit, minmax(300px, 1fr)); gap:12px 20px;}
+.bg-item{min-width:0;}
+.bg-item h4{margin:0 0 4px; font-size:12px; font-weight:600; color:var(--ink-1);}
+.bg-item ul, .imp-list{margin:0; padding-left:18px; font-size:12px; line-height:1.5; color:var(--ink-2);}
+.bg-item li, .imp-list li{margin:2px 0; overflow-wrap:anywhere;}
+.bg-item small.blk, #card-wr small.blk, .imp-list small.blk{display:block; font-size:11px; color:var(--muted);}
+.bg-item .hint{margin:4px 0 0;}
+.bg-item table.wells{font-size:11.5px;}
+table.wells tr.dim td{color:var(--muted);}
+table.wells td a.m{color:var(--accent);}
+@media (max-width:520px){ .bg-grid{grid-template-columns:1fr;} }

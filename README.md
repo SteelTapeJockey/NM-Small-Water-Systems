@@ -29,6 +29,7 @@ Keep the folder structure as it is. `index.html` loads the other files by their 
 | `manifest.webmanifest`, `icons/` | The name and icons for installing it on a phone's home screen | yes |
 | `sw.js` | The offline helper for the installed app (fetches fresh first, keeps the last copy) | yes |
 | `tools/build_water_systems.py` | Rebuilds `data/water-systems.js` (runs the five scripts below too) | no |
+| `tools/catalog_context.py` | Adds the Public Water Data Catalog datasets to each system: OSE water rights and aquifer tests, NMED inactive sources, wildfires, colonias, social vulnerability, basins and regulations, funding projects (run by the full build; also on its own, about a minute) | no |
 | `tools/pumping_qc.py` | Metered pumping with the OSE Meter Harvester's meter screening; also runs on its own after a new harvest | no |
 | `tools/build_areas.py` | Places each system in a county and a HUC-10 watershed | no |
 | `tools/build_levels.py` | Rebuilds `data/levels-annual.js` from every reading in the NM Unified Water Data API (about a minute) | no |
@@ -80,6 +81,20 @@ The data file is a script rather than `.json` so the page also works when opened
   rules missed them. It matched 16 wells in 14 systems (Corona, El Creston, Estancia, Hillsboro, La Joya, La Lama, Madrid, Magdalena,
   Pendaries, Pie Town, Quemado, Reserve, Santa Clara, Sun Valley). Five wells listed under a system but 300 m or more from its supply
   wells (Pendaries WL-0054 to WL-0056, Questa QU-004, Truth or Consequences HS-002) stay nearby wells under the usual rules.
+- **Public Water Data Catalog datasets (Dec 11):** from the catalog of 16,186 public map layers (Cris Morton, Data Services, Sept 2026),
+  the ones that bear on small water systems and drought, checked live. `tools/catalog_context.py` (run by the build after
+  `cross_ids.py`, or alone) joins them by ID where the sources share one, by place where they don't: OSE water rights (All OSE Water
+  Right Records, by each OSE record's POD number, on matched and candidate records: 4,296 rights; `D['wr']`, each record's `wr`),
+  set beside metered pumping on the Pumping tab and in the next steps; OSE aquifer tests (37 supply wells); NMED inactive sources
+  (1,191 in 477 systems, cross-referenced to water-level wells at the same spot and OSE numbers in their names); OSE Regional Water
+  System Areas (water planning region, NMED Drinking Water Watch link); RCAC regionalization alliances; the Hermits Peak-Calf Canyon
+  water systems; wildfire perimeters since 2000 (the catalog's NMED copy of NIFC has New Mexico fires only from 2019, so the years
+  before come from NIFC's Interagency Fire Perimeter History; 47 systems have a source inside one); HUD colonias (87 systems); the CDC
+  Social Vulnerability Index; OSE declared basins and water-right regulation areas; NMED Construction Programs Bureau projects and
+  water infrastructure requests (matched by name and county only, a county name only to a county system; 156 systems). Live on the
+  page: NDMC's Drought Impact Reporter and condition reports for the county (Drought tab), and four map layers (recent wildfire
+  perimeters, colonias, declared basins, regulation areas). Left out after checking: OSE real-time meters (none on a supply well),
+  NDMC's drought outlooks and USGS copies (not updated since 2020–2022), layers outside New Mexico or not about water supply.
 - **Every ID cross-referenced (Dec 11):** `tools/cross_ids.py` (run by the build after `link_pws_ids.py`, or alone; it repeats until
   nothing changes) follows the IDs the sources share, in every direction, after the matches by place:
   NMBGMR's OSE well IDs both ways (a water-level well whose OSE number is a supply well's OSE record is that supply well, within 1 km;

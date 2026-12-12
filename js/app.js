@@ -142,7 +142,7 @@ const S = {sys: D ? D.systems : [], byId: new Map(), wl: D ? D.wl : [], sel: nul
   f: loadFilters()};
 // the systems are chosen in the left panel: one area (where) and the filters (which); the right panel shows them
 function defaultFilters(){ return {q: '', kind: 'small', mdw: false, size: '', type: '', office: '', pump: '', cand: false, radius: 2, since: 2020, depthTol: 30, unk: false, geo: true, monOff: [], dmOff: [], lvlOff: [], areas: [],
-  basemap: 'topo', lay: {all: false, areas: false, wells: false, dm: false, counties: false, huc8: false}}; }
+  basemap: 'topo', lay: {all: false, areas: false, wells: false, dm: false, counties: false, huc8: false, fires: false, colonias: false, basins: false, regs: false}}; }
 function loadFilters(){
   const f = Object.assign(defaultFilters(), store.get('swsFilt', {}) || {}, {q: ''}), d = defaultFilters();
   if(!f.lay || typeof f.lay !== 'object') f.lay = d.lay;
@@ -807,13 +807,17 @@ const LAYERS = [   // reference layers in the legend; state in S.f.lay
   {k: 'all', t: 'All public water systems', tip: 'Every system, not only those listed; click any of them for its page'},
   {k: 'areas', t: 'Service areas (OSE)', tip: 'The State Engineer\'s outlines of public water system service areas'},
   {k: 'wells', t: 'Wells with water levels near the systems listed', tip: 'Every well with water-level readings in the NM Unified Water Data API within the distance chosen in Data Filters of a listed system\'s supply wells; it follows that distance'},
-  {k: 'dm', t: 'Drought Monitor this week', tip: 'U.S. Drought Monitor, the current week'}
+  {k: 'dm', t: 'Drought Monitor this week', tip: 'U.S. Drought Monitor, the current week'},
+  {k: 'fires', t: 'Wildfire perimeters, last five years', tip: 'NIFC fire perimeters in New Mexico for the last five years, and this year\'s current perimeters (through NMED); hover a fire for its name'},
+  {k: 'colonias', t: 'Colonias (HUD)', tip: 'HUD colonia boundaries (through NMED); colonias qualify for set-aside infrastructure funding'},
+  {k: 'basins', t: 'OSE declared groundwater basins', tip: 'The groundwater basins the State Engineer has declared, where new wells need an OSE permit'},
+  {k: 'regs', t: 'OSE water-right regulation areas', tip: 'Critical management areas, well limits and other OSE rules for new appropriations and transfers'}
 ];   // county and HUC-8 outlines are switched on in Area & search
 function setTiles(){
   const k0 = S.f.basemap || 'topo', k = k0 === 'light' && document.documentElement.dataset.theme === 'dark' ? 'dark' : k0;
   if(S.tileKey === k) return;
   if(S.tiles) S.map.removeLayer(S.tiles);
-  S.tiles = L.tileLayer(BASEMAPS[k], {maxZoom: k === 'topo' || k === 'imagery' ? 19 : 16, attribution: 'Esri and contributors · NMED · NM OSE · NM Unified Water Data API · U.S. Drought Monitor'}).addTo(S.map); S.tileKey = k;
+  S.tiles = L.tileLayer(BASEMAPS[k], {maxZoom: k === 'topo' || k === 'imagery' ? 19 : 16, attribution: 'Esri and contributors · NMED · NM OSE · NM Unified Water Data API · U.S. Drought Monitor · NIFC · HUD'}).addTo(S.map); S.tileKey = k;
 }
 // a touch screen: map points take a tap up to 12 px outside their edge, and chart labels close by themselves (see swsTouch)
 const TOUCH = !!(window.matchMedia && matchMedia('(pointer: coarse)').matches) || navigator.maxTouchPoints > 0;
@@ -901,6 +905,29 @@ async function renderLayers(){
       // labels as tooltips at polygon centres when zoomed in enough
       set(k, '');
     }catch(e){ set(k, '(not reachable)'); }
+  }
+  // layers from the Public Water Data Catalog, read live
+  const NMEDS = 'https://mercator.env.nm.gov/server/rest/services/', OSES = 'https://services2.arcgis.com/qXZbWTdPDbTjl7Dy/arcgis/rest/services/';
+  const gq = (base, fields, where) => base + '/query?' + new URLSearchParams({where: where || '1=1', outFields: fields, geometry: '-109.1,31.3,-103,37.1', geometryType: 'esriGeometryEnvelope', inSR: '4326',
+    spatialRel: 'esriSpatialRelIntersects', outSR: '4326', f: 'geojson', geometryPrecision: '4'});
+  const yr = new Date().getFullYear();
+  const CAT = {
+    fires: {urls: [...Array.from({length: 6}, (_, i) => yr - 5 + i).filter(y => y >= 2000 && y < yr).map(y => gq(NMEDS + 'nifc/historic_wildfires/MapServer/' + (y - 2000), 'name,year,acres')),
+                   gq(NMEDS + 'nifc/active_fire_perimeters/MapServer/0', 'POLY_INCIDENTNAME,POLY_DATECURRENT,POLY_GISACRES')],
+      style: {color: '#c2410c', weight: 1, fillColor: '#ea580c', fillOpacity: .18}, tip: p => p.name ? `${p.name} ${p.year || ''}${p.acres ? ' · ' + fmt(p.acres) + ' acres' : ''}` : `${p.POLY_INCIDENTNAME || 'Fire'} (current${p.POLY_DATECURRENT ? ', ' + String(p.POLY_DATECURRENT).slice(0, 10) : ''})`},
+    colonias: {urls: [gq(NMEDS + 'hud/colonias/MapServer/0', 'COLONIA,COUNTY,WATER,SEWER')], style: {color: '#7c3aed', weight: 1, fillColor: '#8b5cf6', fillOpacity: .15},
+      tip: p => `${p.COLONIA || 'Colonia'} · ${p.COUNTY || ''}${p.WATER ? ' · water ' + p.WATER : ''}${p.SEWER ? ' · sewer ' + p.SEWER : ''}`},
+    basins: {urls: [gq(OSES + 'DeclaredGroundwaterBasins/FeatureServer/0', 'Basin,basin_desc')], style: {color: '#0e7490', weight: 1.2, fill: false, opacity: .8}, tip: p => (p.basin_desc || p.Basin || '') + ' Basin (OSE declared)'},
+    regs: {urls: [gq(OSES + 'WaterRight_Regulations/FeatureServer/0', 'Name,reg_type,effect_date')], style: {color: '#b45309', weight: 1, dashArray: '4 3', fillColor: '#f59e0b', fillOpacity: .08}, tip: p => `${p.Name || 'Regulation area'}${p.reg_type ? ' · ' + p.reg_type : ''}`}
+  };
+  for(const [k, c] of Object.entries(CAT)){
+    if(!S.f.lay[k]){ set(k); continue; }
+    set(k, '(loading…)');
+    const res = await Promise.allSettled(c.urls.map(u => geo(u))); if(token !== S.layToken) return;
+    let n = 0;
+    res.forEach(r => { if(r.status !== 'fulfilled') return; n += (r.value.features || []).length;
+      L.geoJSON(r.value, {pane: 'refPane', style: c.style, onEachFeature: (f, l) => l.bindTooltip(esc(c.tip(f.properties || {})), {sticky: true})}).addTo(g); });
+    set(k, res.every(r => r.status !== 'fulfilled') ? '(not reachable)' : '(' + n.toLocaleString() + ')');
   }
   renderWellsLayer();
 }
@@ -1316,7 +1343,17 @@ function nextSteps(sys){
   if(sys._pumpAf == null) out['Capacity Building and Planning'].push(tx(`No metered pumping on record, so use can't be compared with the state here. Knowing how much is pumped underpins WaterTAP's ${CP}.`, `No hay bombeo medido registrado, así que aquí no se puede comparar el uso con el del estado. Saber cuánto se bombea es la base de ${CP} en WaterTAP.`));
   if(sys._dm != null && sys._dm >= 2) out['Capacity Building and Planning'].push(tx(`This week's Drought Monitor: D${sys._dm} ${dmName(sys._dm)}. WaterTAP: ${wt('Education and Outreach')} (conservation messages to customers) and ${CP}.`,
       `Monitor de Sequía de esta semana: D${sys._dm} ${dmName(sys._dm)}. WaterTAP: ${wt('Education and Outreach')} (mensajes de conservación para los usuarios) y ${CP}.`));
-  out['Water Rights'].push(tx(`This tool has no water-rights data. WaterTAP covers water-rights projects, such as ${wt('Transfer Water Rights')}.`, `Esta herramienta no tiene datos de derechos de agua. WaterTAP cubre proyectos de derechos de agua, como ${wt('Transfer Water Rights')}.`));
+  // water rights: OSE's water-right records on the matched OSE records, against metered pumping
+  const R = rightsOf(sys), TWR = wt('Transfer Water Rights');
+  if(R.n){ const pct = sys._pumpAf != null ? sys._pumpAf / R.af * 100 : null, part = R.wellsWith < sys.wells.length;
+    out['Water Rights'].push(tx(`OSE lists <b>${fmt(R.af, R.af < 10 ? 2 : 1)} AF a year</b> of water rights on ${R.wellsWith} of ${sys.wells.length} supply wells (Pumping tab)${pct == null ? '; with no metered pumping, use can\'t be compared with them here' : `; ${sys._pumpLast} pumping was <b>${fmt(pct)}%</b> of that${pct > 100 ? ' — more than the rights allow: check the records with OSE' : ''}`}${part ? '. Supply wells without a matched OSE record may hold more rights' : ''}. WaterTAP: ${TWR} if more water is needed.`,
+      `La OSE lista <b>${fmt(R.af, R.af < 10 ? 2 : 1)} acre-pies al año</b> de derechos de agua en ${R.wellsWith} de ${sys.wells.length} pozos (pestaña Bombeo)${pct == null ? '; sin bombeo medido, aquí no se puede comparar el uso con ellos' : `; el bombeo de ${sys._pumpLast} fue <b>${fmt(pct)}%</b> de eso${pct > 100 ? ' — más de lo que permiten los derechos: revise los registros con la OSE' : ''}`}${part ? '. Los pozos sin registro de la OSE enlazado pueden tener más derechos' : ''}. WaterTAP: ${TWR} si se necesita más agua.`)); }
+  else out['Water Rights'].push(tx(`${sys._nOse ? 'No water right is listed on the matched OSE records' : 'No supply well has a matched OSE record, so its water rights can\'t be looked up'}. WaterTAP covers water-rights projects, such as ${TWR}.`,
+    `${sys._nOse ? 'No hay derechos de agua en los registros de la OSE enlazados' : 'Ningún pozo tiene un registro de la OSE enlazado, así que no se pueden buscar sus derechos de agua'}. WaterTAP cubre proyectos de derechos de agua, como ${TWR}.`));
+  // wildfire at a source
+  if(sys.fires || sys.hpcc){ const f = (sys.fires || [])[0];
+    out['Environmental Management'].push(tx(`${f ? `A source sits inside the ${esc(f[0] || 'unnamed')} fire perimeter (${f[1]})` : 'One of the Hermits Peak-Calf Canyon fire water systems'}: burned ground sends sediment, ash and debris into springs, intakes and shallow wells for years. Watch turbidity and quality after storms (Overview, Background).`,
+      `${f ? `Una fuente está dentro del perímetro del incendio ${esc(f[0] || 'sin nombre')} (${f[1]})` : 'Uno de los sistemas de agua del incendio Hermits Peak-Calf Canyon'}: el suelo quemado arrastra sedimentos, ceniza y escombros a manantiales, tomas y pozos someros durante años. Vigile la turbidez y la calidad después de las tormentas (Panorama, Contexto).`)); }
   return {out, lv};
 }
 function helpListHtml(sys){
@@ -1371,6 +1408,114 @@ function printBoard(){
   setTimeout(() => { el.innerHTML = boardSheetHtml(sys); document.body.classList.add('board-print');
     const done = () => { document.body.classList.remove('board-print'); window.removeEventListener('afterprint', done); }; window.addEventListener('afterprint', done);
     setTimeout(() => window.print(), 60); }, 80);
+}
+// ---- datasets from the Public Water Data Catalog (tools/catalog_context.py) ----
+const FAC = {WL: 'well', SP: 'spring', IN: 'intake', IG: 'infiltration gallery', CC: 'consecutive connection', RS: 'reservoir', CW: 'clear well', CH: 'common header',
+  CS: 'cistern', OT: 'other', TP: 'treatment plant', PC: 'pressure control', SS: 'sampling station', NP: 'non-piped'};
+const FAC_ES = {WL: 'pozo', SP: 'manantial', IN: 'toma', IG: 'galería de infiltración', CC: 'conexión consecutiva', RS: 'embalse', CW: 'tanque de agua clara', CH: 'cabezal común',
+  CS: 'cisterna', OT: 'otro', TP: 'planta de tratamiento', PC: 'control de presión', SS: 'punto de muestreo', NP: 'sin tubería'};
+const WPR_NAMES = {1: 'Northeast New Mexico', 2: 'San Juan Basin', 3: 'Jemez y Sangre', 4: 'Southwest New Mexico', 5: 'Tularosa-Sacramento-Salt Basins', 6: 'Northwest New Mexico',
+  7: 'Taos', 8: 'Mora-San Miguel-Guadalupe', 9: 'Colfax', 10: 'Lower Pecos Valley', 11: 'Lower Rio Grande', 12: 'Middle Rio Grande', 13: 'Estancia Basin', 14: 'Rio Chama',
+  15: 'Socorro-Sierra', 16: 'Lea County'};
+const WR_STATUS = {PMT: 'permit', LIC: 'license', DCL: 'declaration', ADJ: 'adjudicated', APP: 'application', CAN: 'cancelled', DEN: 'denied', WTD: 'withdrawn'};   // other codes are shown as OSE gives them
+const WR_OK = new Set((D.catalog && D.catalog.valid_wr) || ['PMT', 'LIC', 'DCL', 'ADJ']);
+const facTxt = c => lang() === 'es' ? (FAC_ES[c] || c) : (FAC[c] || c);
+const nmwrrs = f => { const a = String(f).split('-');   // OSE file BASIN-NUMBER-SUFFIX (the suffix may hold dashes)
+  return `https://nmwrrs.ose.nm.gov/ReportDispatcher?type=WRHTML&name=WaterRightSummaryHTML.jrxml&basin=${encodeURIComponent(a[0])}&nbr=${encodeURIComponent(a[1] || '')}&suffix=${encodeURIComponent(a.slice(2).join('-'))}`; };
+const dwwUrl = sys => `https://dww.water.net.env.nm.gov/NMDWW/JSP/WaterSystemDetail.jsp?tinwsys_is_number=${sys.dww}&tinwsys_st_code=NM&wsnumber=${encodeURIComponent(sys.id)}&DWWState=NM`;
+const ext = (url, label) => `<a href="${esc(url)}" target="_blank" rel="noopener">${label}</a>`;
+// the water rights on the OSE records the page uses now (a record you accept brings its own), each right once
+function rightsOf(sys){
+  const by = new Map();
+  sys.wells.forEach(w => { const o = w._ose; if(!o || !o.wr) return;
+    o.wr.forEach(k => { const r = (D.wr || {})[k]; if(!r) return; const x = by.get(k) || {k, file: r[0], status: r[1], use: r[2], af: r[3], wells: []}; x.wells.push(w.name || w.fid); by.set(k, x); }); });
+  const list = [...by.values()].sort((a, b) => (WR_OK.has(b.status) - WR_OK.has(a.status)) || ((b.af || 0) - (a.af || 0)) || a.file.localeCompare(b.file));
+  const ok = list.filter(r => WR_OK.has(r.status) && r.af > 0);
+  return {list, af: ok.reduce((a, r) => a + r.af, 0), n: ok.length, wellsWith: sys.wells.filter(w => w._ose && w._ose.wr && w._ose.wr.length).length};
+}
+function waterRightsHtml(sys){
+  const R = rightsOf(sys), nO = sys._nOse;
+  if(!R.list.length) return `<div class="card" id="card-wr"><h3>${tx('Water rights (OSE)', 'Derechos de agua (OSE)')}</h3><p class="hint" style="margin:0">${nO ? tx('No water right is listed on the matched OSE records in OSE\'s water-right records.', 'Los registros de la OSE no listan ningún derecho de agua en los registros de pozo enlazados.') : tx('No supply well has a matched OSE record, so its water rights can\'t be looked up. Accepting the right record in the Overview tab adds them.', 'Ningún pozo tiene un registro de la OSE enlazado, así que no se pueden buscar sus derechos de agua. Aceptar el registro correcto en la pestaña Panorama los agrega.')}</p></div>`;
+  const pct = sys._pumpAf != null && R.af > 0 ? sys._pumpAf / R.af * 100 : null;
+  const rows = R.list.map(r => `<tr${WR_OK.has(r.status) && r.af > 0 ? '' : ' class="dim"'}><td><a class="m" href="${esc(nmwrrs(r.file))}" target="_blank" rel="noopener" title="${tx('OSE water right summary (NMWRRS)', 'Resumen del derecho de agua de la OSE (NMWRRS)')}">${esc(r.file)}</a></td>
+    <td>${esc(r.status)}${WR_STATUS[r.status] ? ' <small>' + esc(WR_STATUS[r.status]) + '</small>' : ''}</td><td>${esc(r.use)}</td><td class="m">${r.af == null ? '–' : fmt(r.af, r.af < 10 ? 2 : 1)}</td><td><small>${esc(r.wells.join(', '))}</small></td></tr>`).join('');
+  return `<div class="card" id="card-wr"><h3>${tx('Water rights (OSE)', 'Derechos de agua (OSE)')}</h3>
+    <div class="facts" style="margin-top:0">
+      <div class="fact"><div class="v">${R.n ? fmt(R.af, R.af < 10 ? 2 : 1) + ' AF' : '–'}</div><div class="l">${tx(`permitted diversion a year: ${R.n} water right${R.n === 1 ? '' : 's'} (permit, license, declaration or adjudicated) on ${R.wellsWith} of ${sys.wells.length} supply wells`, `derivación permitida al año: ${R.n} derecho${R.n === 1 ? '' : 's'} (permiso, licencia, declaración o adjudicado) en ${R.wellsWith} de ${sys.wells.length} pozos`)}</div></div>
+      <div class="fact"><div class="v">${pct == null ? '–' : fmt(pct) + '%'}</div><div class="l">${pct == null ? tx('pumping can\'t be compared: no metered pumping or no permitted amount', 'no se puede comparar el bombeo: no hay bombeo medido o cantidad permitida') : tx(`of it pumped in ${sys._pumpLast} (${fmt(sys._pumpAf, 1)} AF from the ${sys._nPump} metered wells)`, `de ella bombeado en ${sys._pumpLast} (${fmt(sys._pumpAf, 1)} acre-pies de los ${sys._nPump} pozos con medidor)`)}</div></div>
+    </div>
+    <div style="overflow-x:auto;margin-top:10px"><table class="wells"><thead><tr><th>${tx('Water right', 'Derecho')}</th><th>${tx('Status', 'Estado')}</th><th>${tx('Use', 'Uso')}</th><th>AF/${tx('yr', 'año')}</th><th>${tx('On supply wells', 'En los pozos')}</th></tr></thead><tbody>${rows}</tbody></table></div>
+    <p class="hint">${tx(`From OSE's water-right records (All OSE Water Right Records), by the POD record of each supply well's OSE record; a right on several wells counts once. The amount is the right's total diversion, which can also cover wells that aren't this system's. Pumping is from the metered wells only, so the share is a floor when some wells have no meter. Greyed rows aren't counted: any status other than permit, license, declaration or adjudicated (applications, cancelled rights and other OSE codes), and rights of 0 AF.`, `De los registros de derechos de agua de la OSE (All OSE Water Right Records), por el registro de punto de derivación de cada pozo; un derecho en varios pozos cuenta una vez. La cantidad es la derivación total del derecho, que puede cubrir también pozos que no son de este sistema. El bombeo es solo de los pozos con medidor, así que la proporción es un mínimo cuando algunos pozos no tienen medidor. Las filas en gris no se cuentan: cualquier estado distinto de permiso, licencia, declaración o adjudicado (solicitudes, derechos cancelados y otros códigos de la OSE) y los derechos de 0 acre-pies.`)}</p></div>`;
+}
+function backgroundHtml(sys){
+  const items = [];
+  const li = (h, body) => items.push(`<div class="bg-item"><h4>${h}</h4>${body}</div>`);
+  // where it sits: planning region, basin, regulations
+  const where = [];
+  if(sys.wpr) where.push(tx('Water planning region ', 'Región de planificación del agua ') + esc(sys.wpr) + (WPR_NAMES[sys.wpr] ? ' · ' + esc(WPR_NAMES[sys.wpr]) : ''));
+  if(sys.basins) where.push(tx('OSE declared groundwater basin: ', 'Cuenca de agua subterránea declarada por la OSE: ') + esc(sys.basins.join(', ')));
+  if(sys.rcac) where.push(tx('RCAC regionalization: ', 'Regionalización de RCAC: ') + esc(sys.rcac));
+  if(sys.dww) where.push(ext(dwwUrl(sys), tx('NMED Drinking Water Watch', 'Drinking Water Watch de NMED')) + tx(' (compliance, sampling, violations)', ' (cumplimiento, muestreo, infracciones)'));
+  if(where.length) li(tx('Where it sits', 'Dónde está'), '<ul>' + where.map(x => `<li>${x}</li>`).join('') + '</ul>');
+  if(sys.regs && sys.regs.length) li(tx('OSE water-right rules at its supply wells', 'Reglas de la OSE sobre derechos de agua en sus pozos'), '<ul>' + sys.regs.map(i => { const r = D.regs[i] || {};
+    return `<li><b>${esc(r.name)}</b>${r.type ? ' · ' + esc(r.type) : ''}${r.date ? ' · ' + esc(r.date.slice(0, 4)) : ''}${r.req ? `<small class="blk">${esc(r.req)}</small>` : ''}${r.doc ? `<small class="blk">${esc(r.doc)}</small>` : ''}</li>`; }).join('') + '</ul>');
+  // wildfire
+  if(sys.fires || sys.hpcc) li(tx('Wildfire', 'Incendios forestales'), '<ul>' + (sys.hpcc ? `<li><b>${tx('One of the water systems OSE lists for the Hermits Peak-Calf Canyon fire (2022)', 'Uno de los sistemas de agua que la OSE lista para el incendio Hermits Peak-Calf Canyon (2022)')}</b></li>` : '') +
+    (sys.fires || []).map(f => `<li>${esc(f[0] || tx('Unnamed fire', 'Incendio sin nombre'))} ${f[1]}${f[2] ? ' · ' + fmt(f[2]) + tx(' acres', ' acres') : ''}: ${tx('inside its perimeter', 'dentro de su perímetro')} — ${esc(f[3].join(', '))}</li>`).join('') + '</ul>' +
+    `<p class="hint">${tx('Supply wells, springs and intakes inside a fire perimeter since 2000 (NIFC). Burned watersheds raise sediment, ash and runoff for years; a fire upstream of a spring or intake matters too but isn\'t measured here.', 'Pozos, manantiales y tomas dentro del perímetro de un incendio desde 2000 (NIFC). Las cuencas quemadas aumentan los sedimentos, la ceniza y la escorrentía durante años; un incendio aguas arriba de un manantial o una toma también importa, pero aquí no se mide.')}</p>`);
+  // community: colonias and social vulnerability
+  const com = [];
+  if(sys.colonias) com.push(tx('Colonia: ', 'Colonia: ') + sys.colonias.map(c => `<b>${esc(c[0])}</b>${c[1] || c[2] ? ` <small>(HUD: ${tx('water', 'agua')} ${esc(c[1] || '?')}, ${tx('sewer', 'drenaje')} ${esc(c[2] || '?')})</small>` : ''}`).join(', ') + tx(' — colonias qualify for set-aside funding (Colonias Infrastructure Fund, USDA, CDBG).', ' — las colonias califican para fondos reservados (Colonias Infrastructure Fund, USDA, CDBG).'));
+  if(sys.svi) { const v = sys.svi, th = [tx('socioeconomic', 'socioeconómica'), tx('household', 'hogar'), tx('minority status and language', 'minorías e idioma'), tx('housing and transportation', 'vivienda y transporte')];
+    com.push(tx('CDC Social Vulnerability Index for its census tract: ', 'Índice de Vulnerabilidad Social de los CDC para su sector censal: ') + `<b>${fmt(v.all * 100)}</b>` + tx(' (percentile in New Mexico; higher is more vulnerable)', ' (percentil en Nuevo México; más alto es más vulnerable)') +
+      `<small class="blk">${v.themes.map((x, i) => x == null ? '' : th[i] + ' ' + fmt(x * 100)).filter(Boolean).join(' · ')} · ${tx('tract', 'sector')} ${esc(v.tract)}</small>`); }
+  if(com.length) li(tx('Community', 'Comunidad'), '<ul>' + com.map(x => `<li>${x}</li>`).join('') + '</ul>');
+  // funding projects
+  if(sys.projects && sys.projects.length){
+    const pr = sys.projects.map(p => `<li><b>${esc(p.prog || p.src)}</b>${p.year ? ' ' + esc(p.year) : ''}${p.no ? ' · ' + esc(p.no) : ''} · ${esc(p.name)}${p.amt ? ' · $' + fmt(p.amt) : ''}${p.bal != null && p.amt ? tx(` ($${fmt(p.bal)} unspent)`, ` ($${fmt(p.bal)} sin gastar)`) : ''}${p.req ? tx(` · $${fmt(p.req)} requested`, ` · $${fmt(p.req)} solicitados`) : ''}${p.secured ? `<small class="blk">${esc(p.secured)}</small>` : ''}${p.status ? `<small class="blk">${esc(p.status)}</small>` : ''}<small class="blk">${esc(p.src)} · ${tx('listed as', 'listado como')} “${esc(p.by)}”</small></li>`).join('');
+    li(tx('Funding projects', 'Proyectos con financiamiento'), `<ul>${pr}</ul><p class="hint">${tx('NMED Construction Programs Bureau projects (SAP capital outlay, Water Trust Board, Rural Infrastructure Program, state revolving funds) and water infrastructure requests, matched by name and county: check that each is this system.', 'Proyectos de la Oficina de Programas de Construcción de NMED (fondos de capital SAP, Water Trust Board, Rural Infrastructure Program, fondos rotatorios estatales) y solicitudes de infraestructura de agua, enlazados por nombre y condado: confirme que cada uno es de este sistema.')}</p>`);
+  }
+  // aquifer tests
+  const tests = sys.wells.filter(w => w.tests && w._ose && w.ose && w._ose.pod === w.ose.pod);
+  if(tests.length) li(tx('Aquifer tests on its supply wells (OSE)', 'Pruebas de acuífero en sus pozos (OSE)'), '<ul>' + tests.map(w => w.tests.map(t => `<li><b>${esc(w.name || w.fid)}</b> (${esc(w._ose.pod)}) · ${esc(t[0] || '')}${t[1] ? ' · ' + esc(t[1]) : ''}${t[2] ? ' · ' + fmt(t[2]) + ' gpm' : ''}${t[3] ? ' · ' + fmt(t[3]) + ' min' : ''}${t[4] ? tx(' · transmissivity ', ' · transmisividad ') + fmt(t[4]) + ' ft²/d' : ''}${t[5] ? tx(' · specific capacity ', ' · capacidad específica ') + fmt(t[5], 1) + ' gpm/ft' : ''}${t[6] ? tx(' · water level ', ' · nivel ') + fmt(t[6]) + ' ft' : ''}${t[7] ? ' · ' + esc(t[7]) : ''}${t[8] ? `<small class="blk">${esc(t[8])}</small>` : ''}</li>`).join('')).join('') + '</ul>' +
+    `<p class="hint">${tx('Specific capacity (gallons a minute per foot of drawdown) and transmissivity say how much a well draws down as it pumps: low values leave less room as the water level falls.', 'La capacidad específica (galones por minuto por pie de abatimiento) y la transmisividad dicen cuánto baja el nivel de un pozo al bombear: valores bajos dejan menos margen cuando el nivel baja.')}</p>`);
+  // inactive sources
+  if(sys.inactive && sys.inactive.length){
+    const rows = sys.inactive.map(v => `<tr><td><b>${esc(v.name || v.fid)}</b><small>${esc([v.local, v.fid].filter(Boolean).join(' · '))}</small></td><td>${esc(facTxt(v.type))}${v.water === 'SW' ? tx(' · surface water', ' · agua superficial') : ''}</td><td class="m">${v.depth ? fmt(v.depth) + ' ft' : '–'}</td>
+      <td>${v.ose ? v.ose.map(p => `<span class="m">${esc(p)}</span>`).join(', ') : '–'}</td><td>${v.wl ? v.wl.map(i => esc(WL(i).name) + ` <small>(${esc(WL(i).source)}, ${WL(i).first.slice(0, 4)}–${WL(i).last.slice(0, 4)})</small>`).join(', ') : '–'}</td></tr>`).join('');
+    li(tx(`Inactive sources (NMED): ${sys.inactive.length}`, `Fuentes inactivas (NMED): ${sys.inactive.length}`), `<div style="overflow-x:auto"><table class="wells"><thead><tr><th>${tx('Source', 'Fuente')}</th><th>${tx('Type', 'Tipo')}</th><th>${tx('Depth', 'Profundidad')}</th><th>${tx('OSE number in its name', 'Número OSE en su nombre')}</th><th>${tx('Water-level well at the spot', 'Pozo con niveles en el lugar')}</th></tr></thead><tbody>${rows}</tbody></table></div>
+      <p class="hint">${tx('Wells and springs NMED lists as inactive for this system: past sources, some dropped for low yield or quality. A water-level well within ' + D.rules.own_m + ' m is the same spot.', 'Pozos y manantiales que NMED lista como inactivos para este sistema: fuentes anteriores, algunas abandonadas por bajo caudal o calidad. Un pozo con niveles a menos de ' + D.rules.own_m + ' m es el mismo lugar.')}</p>`);
+  }
+  if(!items.length) return '';
+  return `<div class="card" id="card-bg"><h3>${tx('Background', 'Contexto')}<span class="spacer"></span><span class="note noprint">${tx('From the Public Water Data Catalog datasets', 'De los conjuntos de datos del Catálogo Público de Datos del Agua')}${D.catalog ? ' · ' + esc(D.catalog.date) : ''}</span></h3><div class="bg-grid">${items.join('')}</div></div>`;
+}
+// drought impacts reported in the system's county: NDMC's Drought Impact Reporter and Condition Monitoring Observer Reports, live
+const DIR_URL = 'https://services5.arcgis.com/0OTVzJS4K09zlixn/arcgis/rest/services/NDMC_DIR_view/FeatureServer/0/query';
+const CMOR_URL = 'https://services5.arcgis.com/0OTVzJS4K09zlixn/arcgis/rest/services/CMOR_Unified_view/FeatureServer/0/query';
+const CMOR_WORD = {SeverelyDry: 'severely dry', ModeratelyDry: 'moderately dry', MildlyDry: 'mildly dry', Near_normal: 'near normal', NearNormal: 'near normal', MildlyWet: 'mildly wet', ModeratelyWet: 'moderately wet', SeverelyWet: 'severely wet'};
+async function renderImpacts(sys){
+  const el = $('imp-body'); if(!el) return; const tok = (S.impTok = (S.impTok || 0) + 1);
+  const since = Date.now() - 3 * 365.25 * 864e5, q = (u, p) => fetchT(u + '?' + new URLSearchParams(Object.assign({f: 'json', returnGeometry: 'false'}, p)), null, 30000).then(r => r.json()).then(j => { if(j.error) throw new Error(j.error.message); return j.features.map(f => f.attributes); });
+  const cty = String(sys.county || '').replace(/'/g, "''"), sinceD = `DATE '${new Date(since).toISOString().slice(0, 10)}'`;   // hosted layers take dates as DATE literals
+  const [dir, cm] = await Promise.allSettled([
+    q(DIR_URL, {where: `county_fips='${sys.fips}' AND start_date >= ${sinceD}`, outFields: 'impact_id,title,start_date,water_supply_quality,relief_response_restrictions,total_categories', orderByFields: 'start_date DESC', resultRecordCount: 200}),
+    q(CMOR_URL, {where: `state_1='NM' AND county_label='${cty}' AND date_1 >= ${sinceD}`, outFields: 'date_1,dry_wet,description,water_supply,water_impacts', orderByFields: 'date_1 DESC', resultRecordCount: 200})]);
+  if(tok !== S.impTok || !$('imp-body')) return;
+  const d8 = ms => new Date(ms).toISOString().slice(0, 10), yr = Date.now() - 365.25 * 864e5;
+  let h = '';
+  if(dir.status === 'fulfilled'){
+    const all = dir.value, ws = all.filter(a => a.water_supply_quality), ws1 = ws.filter(a => a.start_date >= yr);
+    h += `<div class="find">${tx(`<b>${ws1.length}</b> drought impact${ws1.length === 1 ? '' : 's'} on water supply or quality reported in ${esc(sys.county)} County in the last 12 months (${ws.length} in 3 years; ${all.length} impacts of every kind).`, `<b>${ws1.length}</b> impacto${ws1.length === 1 ? '' : 's'} de la sequía en el suministro o la calidad del agua reportado${ws1.length === 1 ? '' : 's'} en el condado de ${esc(sys.county)} en los últimos 12 meses (${ws.length} en 3 años; ${all.length} impactos de todo tipo).`)}</div>`;
+    if(ws.length) h += '<ul class="imp-list">' + ws.slice(0, 12).map(a => `<li><span class="m">${d8(a.start_date)}</span> ${esc(a.title)}</li>`).join('') + '</ul>';
+  } else h += `<p class="hint">${tx('The Drought Impact Reporter is not reachable right now.', 'El Drought Impact Reporter no responde en este momento.')}</p>`;
+  if(cm.status === 'fulfilled'){
+    const all = cm.value, c1 = all.filter(a => a.date_1 >= yr), cnt = {};
+    c1.forEach(a => { const k = CMOR_WORD[a.dry_wet] || a.dry_wet || '?'; cnt[k] = (cnt[k] || 0) + 1; });
+    h += `<div class="subh">${tx('Condition reports from observers in the county', 'Reportes de condiciones de observadores en el condado')}</div><p class="hint" style="margin-top:2px">${c1.length ? tx(`${c1.length} in the last 12 months: `, `${c1.length} en los últimos 12 meses: `) + Object.entries(cnt).map(([k, n]) => `${esc(k)} ${n}`).join(', ') : tx('None in the last 12 months.', 'Ninguno en los últimos 12 meses.')}</p>`;
+    const wr = all.filter(a => a.water_supply || a.water_impacts).slice(0, 5);
+    if(wr.length) h += '<ul class="imp-list">' + wr.map(a => `<li><span class="m">${d8(a.date_1)}</span> ${esc(CMOR_WORD[a.dry_wet] || a.dry_wet || '')}: ${esc(String(a.description || [a.water_supply, a.water_impacts].filter(Boolean).join(',').replace(/_/g, ' ').replace(/,/g, ', ')).slice(0, 260))}${String(a.description || '').length > 260 ? '…' : ''}</li>`).join('') + '</ul>';
+  }
+  el.innerHTML = h;
 }
 function renderDetail(){
   const el = $('panel'), sys = S.byId.get(S.sel); if(!sys) return;
@@ -1434,6 +1579,7 @@ function renderDetail(){
     <div style="overflow-x:auto"><table class="wells"><thead><tr><th>Supply well (NMED)</th><th>Depth</th><th>OSE well record</th><th>Metered pumping</th><th title="A well with water-level readings at this supply well">Water levels measured</th><th class="noprint">Pump intake</th></tr></thead><tbody>${rows}</tbody></table></div>
     <p class="hint noprint">Choices you make here (accepting a nearby record, rejecting a match, intake depths, triggers) are kept in this browser; <b>Well matches (CSV)</b> lists the matches for every system listed.</p>
   </div>
+  ${backgroundHtml(sys)}
 `;
   $('pane-levels').innerHTML = `
   <div class="card">
@@ -1498,6 +1644,15 @@ function renderDetail(){
     </details>
   </div>
 `);
+  $('pane-drought').insertAdjacentHTML('beforeend', `
+  <div class="card" id="card-impacts">
+    <h3>${tx('Drought impacts reported in the county', 'Impactos de la sequía reportados en el condado')}</h3>
+    <div id="imp-body"><p class="hint">${tx('Loading the Drought Impact Reporter…', 'Cargando el Drought Impact Reporter…')}</p></div>
+    <details class="how noprint"><summary>${tx('How to read this, how it\'s made, and its limits', 'Cómo leer esto, cómo se hace y sus límites')}</summary>
+      <p>${tx('Read live from the National Drought Mitigation Center: the Drought Impact Reporter (impacts gathered from news, agencies and the public, filed by county) and Condition Monitoring Observer Reports (what volunteers see). Water-supply impacts are the ones NDMC tags as water supply or quality.', 'Leído en vivo del National Drought Mitigation Center: el Drought Impact Reporter (impactos recopilados de noticias, agencias y el público, archivados por condado) y los Condition Monitoring Observer Reports (lo que ven los voluntarios). Los impactos en el suministro son los que NDMC etiqueta como suministro o calidad del agua.')}</p>
+      <ul><li>${tx('Reports are counted where they are filed: a statewide emergency is filed under every county, and a quiet county may simply have no reporters.', 'Los reportes se cuentan donde se archivan: una emergencia estatal se archiva en cada condado, y un condado sin reportes puede simplemente no tener observadores.')}</li></ul>
+    </details>
+  </div>`);
   $('pane-pumping').innerHTML = `
   <div class="card">
     <h3>Metered pumping (OSE)<span class="spacer"></span>${sys._pumpYrs.size ? '<button class="btn mini noprint" data-png="pump-canvas" title="Save the chart">PNG</button> <button class="btn mini noprint" id="pump-csv">Pumping (CSV)</button>' : ''}</h3>
@@ -1505,8 +1660,9 @@ function renderDetail(){
       <p class="hint">Diversion-meter totals by OSE accounting year from the State Engineer's NMWRRS reports, for the ${sys._nPump} of ${sys.wells.length} supply wells whose matched OSE record has meter readings, with the meter readings the OSE Meter Harvester flags as bad left out (see the checks below)${S.partialYr && pumpYrs.includes(S.partialYr) ? `; ${S.partialYr} is a partial year` : ''}. ⚠ marks years with flagged readings. Gallons per person per day uses NMED's population served. Change: ${esc(sys._pumpChg == null ? sys._pumpChgWhy || 'too few years' : (sys._pumpChg > 0 ? '+' : '') + fmt(sys._pumpChg) + '%, ' + sys._pumpChgWhy)}.</p>`
       : `<p class="hint" style="margin:0">No metered pumping was found for this system's matched OSE records.${sys._nOse < sys.wells.length ? ' Some supply wells have no matched OSE record; accepting the right one in the Overview tab adds its meter readings.' : ''}</p>`}
   </div>
+  ${waterRightsHtml(sys)}
   ${pumpYrs.length ? stateCmpHtml(sys) : ''}${pumpCmpHtml(sys)}${pumpYrs.length ? pumpChecksHtml(sys) : ''}
-  <div id="print-foot">Printed ${today} from the NM Small Water Systems Drought Tool. Sources: NMED Drinking Water Bureau sources; NM Office of the State Engineer Waters-to-Wells records and NMWRRS meter reports; NM Unified Water Data API water levels; U.S. Drought Monitor (NDMC, USDA, NOAA). Triggers are screening values set for planning, not regulatory limits.</div>`;
+  <div id="print-foot">Printed ${today} from the NM Small Water Systems Drought Tool. Sources: NMED Drinking Water Bureau sources (active and inactive); NM Office of the State Engineer Waters-to-Wells records, water-right records, aquifer tests, basins and regulations, and NMWRRS meter reports; NIFC fire perimeters; HUD colonias; CDC Social Vulnerability Index; NMED Construction Programs Bureau projects; NDMC Drought Impact Reporter; NM Unified Water Data API water levels; U.S. Drought Monitor (NDMC, USDA, NOAA). Triggers are screening values set for planning, not regulatory limits.</div>`;
   if($('lv-ref')) $('lv-ref').addEventListener('change', e => { S.ref = +e.target.value; renderDetail(); });
   const alsoN = () => { const n = S.refExtra.size, tot = el.querySelectorAll('input[data-also]').length, c = $('lv-also-n'); if(c) c.textContent = n + ' of ' + tot + ' added';
     if($('lv-also-clear')) $('lv-also-clear').disabled = !n; if($('lv-also-all')) $('lv-also-all').disabled = n === tot; };
@@ -1539,7 +1695,7 @@ function renderDetail(){
   el.querySelectorAll('[data-reject]').forEach(b => b.addEventListener('click', () => { setChoice(srcKey(sys, sys.wells[+b.dataset.reject]), {pod: null, at: today}); refresh(); }));
   el.querySelectorAll('[data-undo]').forEach(b => b.addEventListener('click', () => { setChoice(srcKey(sys, sys.wells[+b.dataset.undo]), undefined); refresh(); }));
   el.querySelectorAll('[data-intake]').forEach(inp => inp.addEventListener('change', () => { setIntake(sys, sys.wells[+inp.dataset.intake], inp.value); renderLevels(); }));
-  renderFocusMap(sys); renderUsdm(); renderLevels(); renderPumping(sys); setupPumpCmp(sys);
+  renderFocusMap(sys); renderUsdm(); renderLevels(); renderPumping(sys); setupPumpCmp(sys); renderImpacts(sys);
 }
 // the depth the "close to the bottom" trigger is measured to: the pump intake depth when one is entered for the supply well (better,
 // but rarely known), else the total depth of the well: the OSE well record's, else NMED's, else the water-level well's. Nothing is
@@ -2145,7 +2301,9 @@ function usdmCsv(){
 function listCsv(){
   const rows = [['pws_id', 'system_name', 'candidate', 'system_type', 'mutual_domestic', 'county', 'city', 'population', 'size_class', 'storage_gal', 'supply_wells', 'supply_wells_with_ose_record', 'supply_wells_with_metered_pumping',
     'pumped_af_last_complete_year', 'pumping_year', 'gallons_per_person_per_day', 'pumping_change_pct_last3_vs_prior3', 'pumping_change_basis', 'pumping_checks', 'flagged_meter_readings', 'monitoring', 'supply_wells_with_water_levels', 'nearest_other_well', 'nearest_other_well_source', 'nearest_other_well_mi', 'nearest_other_well_last_reading', 'nearest_other_well_depth_ft', 'supply_well_depths_ft', 'nearby_wells_left_out_different_depth',
-    'chart_well', 'water_level_now', 'level_trend_ft_per_yr_plus_rising', 'trend_category_of_depth', 'drought_monitor', 'drought_monitor_date', 'monitoring_radius_mi', 'measured_in_or_after', 'nearby_depth_within_pct', 'supply_well_geologic_units', 'nearest_other_well_geologic_unit', 'nearest_other_well_counted_by', 'nearby_wells_left_out_different_unit', 'nearby_wells_not_counted_unknown_depth', 'gpcd_higher_than_pct_of_nm_small_community', 'pumping_change_higher_than_pct_of_nm_small_community', 'gpcd_higher_than_pct_of_fully_metered_systems', 'water_level_now_from', 'water_level_now_check', 'measured_wells_not_counted']];
+    'chart_well', 'water_level_now', 'level_trend_ft_per_yr_plus_rising', 'trend_category_of_depth', 'drought_monitor', 'drought_monitor_date', 'monitoring_radius_mi', 'measured_in_or_after', 'nearby_depth_within_pct', 'supply_well_geologic_units', 'nearest_other_well_geologic_unit', 'nearest_other_well_counted_by', 'nearby_wells_left_out_different_unit', 'nearby_wells_not_counted_unknown_depth', 'gpcd_higher_than_pct_of_nm_small_community', 'pumping_change_higher_than_pct_of_nm_small_community', 'gpcd_higher_than_pct_of_fully_metered_systems', 'water_level_now_from', 'water_level_now_check', 'measured_wells_not_counted',
+    'water_rights_af_per_yr', 'water_rights_counted', 'supply_wells_with_water_rights', 'pumped_pct_of_water_rights', 'water_right_files', 'water_planning_region', 'ose_declared_basin', 'ose_regulation_areas',
+    'inactive_sources', 'wildfire_at_a_source', 'hermits_peak_calf_canyon_system', 'colonia', 'cdc_svi_percentile', 'svi_census_tract', 'rcac_regionalization', 'funding_projects_matched_by_name', 'aquifer_tests']];
   listRows().forEach(s => { const n = s._nearest ? WL(s._nearest[0]) : null, r = s._ref != null ? WL(s._ref) : null;
     rows.push([s.id, s.name, cands().has(s.id) ? 'yes' : '', TYPE_NAMES[s.type] || s.type, s.mdw ? 'yes' : 'no', s.county, s.city, s.pop, s.size, s.store_gal, s.wells.length, s._nOse, s._nPump,
       s._pumpAf == null ? '' : +s._pumpAf.toFixed(3), s._pumpLast || '', s._gpcd == null ? '' : Math.round(s._gpcd), s._pumpChg == null ? '' : Math.round(s._pumpChg), s._pumpChgWhy, s._pumpFlags.join('; '), s._anoms.length,
@@ -2156,7 +2314,11 @@ function listCsv(){
       (v => v != null && PUMP_MEASURES[0].ok(v) ? pctRank(v, refFull().gpcd) : '')(s._gpcd),
       (() => { const L = S.lvl.get(s.id), src = L && L.i != null ? lvSource(s, L.i) : null; return src ? src.t.replace(', depth ?', ', depth not compared') : ''; })(),
       ...(() => { const L = S.lvl.get(s.id), src = L && L.i != null ? lvSource(s, L.i) : null; return [src && src.unk ? src.note : '']; })(),
-      (s._recentOut || []).map(o => `${WL(o[0]).name} (${dist(o[1])}, ${WL(o[0]).depth ? fmt(WL(o[0]).depth) + ' ft' : 'depth unknown'}, ${o[2]})`).join('; ')]); });
+      (s._recentOut || []).map(o => `${WL(o[0]).name} (${dist(o[1])}, ${WL(o[0]).depth ? fmt(WL(o[0]).depth) + ' ft' : 'depth unknown'}, ${o[2]})`).join('; '),
+      ...(() => { const R = rightsOf(s); return [R.n ? +R.af.toFixed(3) : '', R.n, R.wellsWith, R.n && s._pumpAf != null ? Math.round(s._pumpAf / R.af * 100) : '', R.list.map(r => `${r.file} (${r.status} ${r.use} ${r.af == null ? '?' : r.af} AF)`).join('; ')]; })(),
+      s.wpr ? s.wpr + (WPR_NAMES[s.wpr] ? ' ' + WPR_NAMES[s.wpr] : '') : '', (s.basins || []).join('; '), (s.regs || []).map(i => (D.regs[i] || {}).name).join('; '),
+      (s.inactive || []).length, (s.fires || []).map(f => `${f[0]} ${f[1]}`).join('; '), s.hpcc ? 'yes' : '', (s.colonias || []).map(c => c[0]).join('; '), s.svi ? Math.round(s.svi.all * 100) : '', s.svi ? s.svi.tract : '',
+      s.rcac || '', (s.projects || []).length, s.wells.reduce((a, w) => a + (w.tests && w._ose && w.ose && w._ose.pod === w.ose.pod ? w.tests.length : 0), 0)]); });
   downloadCsv('small_water_systems_screening_' + today + '.csv', rows);
 }
 function matchesCsv(){

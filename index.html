@@ -229,6 +229,11 @@
         <li><b>Metered pumping:</b> diversion-meter totals by OSE accounting year, harvested from the State Engineer's NMWRRS reports, for matched records only. A system with unmatched or unmetered supply wells pumps more than shown. Gallons per person per day uses NMED's population. The list shows the year of each figure.</li>
         <li><b>Water-level readings at a supply well:</b> a well in the NM Unified Water Data API within 5 m of a supply well, or the NMBGMR network well whose OSE well ID is the supply well's OSE record, or a well NMBGMR lists under the system's PWS ID within 100 m of one of its supply wells (NMBGMR's location and NMED's often differ by a few to a few tens of metres), is that supply well. <b>IDs are cross-referenced in every direction</b>: a water-level well whose OSE number (NMBGMR's OSE well ID, or a link by ID in the OSE Meter Harvester's well-to-OSE crosswalk) is a supply well's OSE record is that supply well, within 1 km; a supply well with no OSE record by place takes the one its water-level well, or NMED's own name for the source ("WELL #4 (H-787)"), gives; and NMBGMR records that name a USGS site are merged with it. OSE numbers are compared as OSE writes them (H-00685-S2), and one that isn't in OSE's list is never guessed: the records of its file near the well are listed to confirm. Distance alone is weak evidence: a well and its own OSE record are a median 95 m apart, and the nearest OSE record is the right one only about half the time (the crosswalk's calibration on 2,172 wells). What needs a look is listed at the end of <b>Well matches (CSV)</b>. Other wells within the chosen distance, and of a similar depth, are nearby wells. The distance can be up to 5 mi, the distance the data file keeps wells for. Readings are fetched live from the API when you open a well; the list of wells comes with the data file.</li>
         <li><b>Drought:</b> this week's U.S. Drought Monitor category at the system (NDMC, USDA, NOAA), fetched live each time the page opens. The weekly Drought Monitor history since 2000 (the Drought Monitor card on the Drought tab, the drought weeks shaded on the hydrograph and the Drought Monitor line in the status) is for the system's HUC-10 watershed, its county or New Mexico: the share of the area in each category each week. The state and county figures are the Drought Monitor's own; for a watershed, each weekly map is laid over the part of the watershed in New Mexico. The history updates itself every Friday, the day after the Drought Monitor's Thursday release; the card shows the latest week it holds.</li>
+        <li><b>Water rights</b> (Pumping tab): OSE's water-right records (All OSE Water Right Records) on each supply well's OSE record, joined by the record's POD number, so a record you accept brings its own rights. A right on several wells counts once. The permitted amount adds the rights with a status of permit, license, declaration or adjudicated; it is each right's total diversion, which can also cover wells outside the system. It is set beside the latest metered pumping, from the metered wells only. Each right links to its OSE summary in NMWRRS.</li>
+        <li><b>Background</b> (Overview tab), from the datasets in the Public Water Data Catalog: the system's water planning region (OSE Regional Water System Areas, with a link to NMED Drinking Water Watch); the OSE declared groundwater basin and OSE water-right regulation areas (critical management areas, well limits) at its supply wells; RCAC regionalization alliances; wildfire perimeters since 2000 that contain a supply well, spring or intake (NIFC: the catalog's copy through NMED from 2019, NIFC's Interagency Fire Perimeter History before), and the Hermits Peak-Calf Canyon water systems; HUD colonias that hold a supply well or overlap the service area; the CDC Social Vulnerability Index of the census tract at the system; NMED Construction Programs Bureau projects and water infrastructure requests, matched by name and county (a county's name only to a county system), so check each one; OSE aquifer tests on its supply wells (pumping rate, transmissivity, specific capacity); and the wells and springs NMED lists as inactive for the system, with any water-level well at the same spot and any OSE number in the name.</li>
+        <li><b>Drought impacts</b> (Drought tab): read live from NDMC's Drought Impact Reporter and Condition Monitoring Observer Reports for the system's county, the last three years. Reports are filed by county, so a statewide emergency appears in every county.</li>
+        <li><b>Map layers from the catalog:</b> wildfire perimeters of the last five years and this year's current ones (NIFC), HUD colonias, OSE declared groundwater basins and OSE water-right regulation areas, read live when switched on in the map legend.</li>
+        <li><b>Looked at and left out:</b> OSE's real-time meters (none is on a supply well; nearly all are ditch flumes), NDMC's drought outlooks and its copies of USGS wells and streamflow (not updated since 2020–2022; the page reads USGS data from the source), and layers from outside New Mexico or not about water supply.</li>
       </ul>
 </details>
 <details class="hsec" id="h-pump"><summary><h3>Pumping data checks</h3></summary>
@@ -278,7 +283,7 @@
 
 <script src="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.js"></script>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/Chart.js/4.5.1/chart.umd.min.js"></script>
-<script src="data/water-systems.js?v=2026121102"></script>
+<script src="data/water-systems.js?v=2026121103"></script>
 <script src="data/thornburg-network.js?v=2026-11-23b"></script>
 <script src="data/project-decisions.js?v=2026-11-23"></script>
 <script src="data/unit-families.js?v=2026-11-30"></script>
@@ -286,8 +291,8 @@
 <script src="https://cdnjs.cloudflare.com/ajax/libs/pako/2.1.0/pako.min.js"></script>
 <script src="data/usdm.js?v=202612120954"></script>
 <script src="js/i18n-es.js?v=2026-12-04e"></script>
-<script src="js/i18n-es-help.js?v=2026-12-11b"></script>
+<script src="js/i18n-es-help.js?v=2026-12-11c"></script>
 <script src="js/nm-water-methods.js?v=1.0.0"></script>
-<script src="js/app.js?v=2026-12-11b"></script>
+<script src="js/app.js?v=2026-12-11c"></script>
 </body>
 </html>

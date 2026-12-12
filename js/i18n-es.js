@@ -30,7 +30,7 @@
   'Metered': 'Con medidor', 'Metered pumping': 'Bombeo medido', 'No metered pumping': 'Sin bombeo medido', 'Metered, with checks to make': 'Con medidor, con revisiones pendientes',
   'Water-level monitoring': 'Monitoreo del nivel del agua', 'Monitoring': 'Monitoreo', 'Measured in or after': 'Medido en o después de', 'Nearby wells within': 'Pozos cercanos a menos de',
   'Within': 'A menos de', 'within': 'a menos de', 'mi of a supply well': 'mi de un pozo de suministro', 'Count nearby wells of unknown depth': 'Contar pozos cercanos de profundidad desconocida',
-  'Match by geologic unit where it\'s recorded': 'Comparar por unidad geológica donde esté registrada', 'Only candidates': 'Solo candidatos', 'Drought Monitor this week': 'Monitor de Sequía esta semana',
+  'Match by geologic unit where it\'s recorded': 'Comparar por unidad geológica donde esté registrada', 'Only candidates': 'Solo candidatos', 'Drought Monitor this week': 'Monitor de Sequía esta semana', 'Wildfire perimeters, last five years': 'Perímetros de incendios, últimos cinco años', 'Colonias (HUD)': 'Colonias (HUD)', 'OSE declared groundwater basins': 'Cuencas de agua subterránea declaradas por la OSE', 'OSE water-right regulation areas': 'Áreas con reglas de derechos de agua de la OSE',
   'Water level now': 'Nivel del agua ahora', 'Level now': 'Nivel ahora', 'Your choices': 'Sus decisiones', 'Your choices:': 'Sus decisiones:', 'Save as file': 'Guardar como archivo', 'Load a file': 'Cargar un archivo',
   'Use these for every system': 'Usar estos para todos los sistemas', 'Change in Data Filters': 'Cambiar en Filtros de datos', 'in Data Filters.': 'en Filtros de datos.',
   // list

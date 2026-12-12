@@ -397,6 +397,13 @@ def main():
         cross_ids.run_all(os.path.join(here, '..'))
     except Exception as e:
         print('  cross-referencing IDs failed:', e, '- run python tools/cross_ids.py later', file=sys.stderr)
+    # then the datasets from the Public Water Data Catalog that bear on each system (water rights, aquifer tests, inactive sources,
+    # wildfires, colonias, social vulnerability, basins and regulations, funding projects)
+    import catalog_context
+    try:
+        catalog_context.run(os.path.join(here, '..'))
+    except Exception as e:
+        print('  adding the catalog datasets failed:', e, '- run python tools/catalog_context.py later', file=sys.stderr)
 
 
 def counts(D):
