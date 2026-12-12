@@ -2761,6 +2761,83 @@ function setupTips(){
   document.addEventListener('keydown', e => { if(e.key === 'Escape') hide(); });
 }
 
+// ---- the welcome card: how to use the tool, what it holds, tips. It opens every time the tool opens until "Don't show this" is
+// ticked (kept in this browser); Help reopens it, and unticking the box there brings it back.
+function welcomeHtml(){
+  const b = s => `<b>${s}</b>`;
+  const sec = (h, items, ol) => `<section class="wel-sec"><h3>${h}</h3><${ol ? 'ol' : 'ul'}>${items.map(x => `<li>${x}</li>`).join('')}</${ol ? 'ol' : 'ul'}></section>`;
+  return `<p class="wel-lead">${tx(`For New Mexico's small community water systems: whether water levels are measured, how they compare with normal, how much is pumped, and what to do before and during drought. Built for the NMBGMR project <i>Enhancing drought resilience of small community drinking water systems in New Mexico</i>.`,
+      `Para los sistemas comunitarios de agua pequeños de Nuevo México: si se mide el nivel del agua, cómo se compara con lo normal, cuánto se bombea y qué hacer antes y durante una sequía. Hecha para el proyecto del NMBGMR <i>Mejorar la resiliencia a la sequía de los sistemas comunitarios pequeños de agua potable en Nuevo México</i>.`)}</p>
+  <div class="wel-grid">
+  ${sec(tx('How to use it', 'Cómo usarla'), [
+    tx(`${b('Choose where')} in the left panel (${b('Choose')} on a phone): ${b('Area Filter')} picks counties, watersheds, or an area you draw or upload; ${b('Data Filters')} narrows by name, size, monitoring, drought and pumping.`,
+       `${b('Elija dónde')} en el panel izquierdo (${b('Elegir')} en un teléfono): el ${b('Filtro de área')} elige condados, cuencas, o un área que dibuje o suba; ${b('Filtros de datos')} reduce por nombre, tamaño, monitoreo, sequía y bombeo.`),
+    tx(`${b('Pick a system')} in the ${b('Systems')} list or on the map.`, `${b('Elija un sistema')} en la lista de ${b('Sistemas')} o en el mapa.`),
+    tx(`${b('Read its tabs')}: ${b('Overview')}, ${b('Water levels')}, ${b('Drought')} and ${b('Pumping')}. ${b('Summary')} covers every system listed.`,
+       `${b('Lea sus pestañas')}: ${b('Panorama')}, ${b('Niveles de agua')}, ${b('Sequía')} y ${b('Bombeo')}. El ${b('Resumen')} abarca todos los sistemas de la lista.`),
+    tx(`${b('Print or share')}: ${b('Board summary')} prints one page for a board or council; ${b('Copy link')} shares exactly what you see.`,
+       `${b('Imprima o comparta')}: el ${b('Resumen para la junta')} imprime una página para una junta o un concejo; ${b('Copiar enlace')} comparte exactamente lo que ve.`)], true)}
+  ${sec(tx('What a system\'s page holds', 'Qué tiene la página de un sistema'), [
+    tx(`${b('Status and drought triggers')}: the latest water level against the well's own normal range, with Watch, Warning and Critical levels you can set with the operator.`,
+       `${b('Estado y umbrales de sequía')}: el nivel del agua más reciente frente al rango normal del propio pozo, con niveles de Vigilancia, Advertencia y Crítico que puede fijar con el operador.`),
+    tx(`${b('Drought')}: this week's Drought Monitor and its history since 2000, precipitation since 1895 and how closely the well follows it, and drought impacts reported in the county.`,
+       `${b('Sequía')}: el Monitor de Sequía de esta semana y su historial desde 2000, la precipitación desde 1895 y qué tanto la sigue el pozo, y los impactos de la sequía reportados en el condado.`),
+    tx(`${b('Pumping and water rights')}: metered pumping by year with data checks, gallons per person per day, and the OSE water rights beside it.`,
+       `${b('Bombeo y derechos de agua')}: el bombeo medido por año con revisión de los datos, galones por persona por día y los derechos de agua de la OSE al lado.`),
+    tx(`${b('Wells and background')}: supply wells matched to OSE records and to wells with water levels; wildfire, colonias, funding projects, aquifer tests and inactive sources.`,
+       `${b('Pozos y contexto')}: pozos de suministro enlazados a registros de la OSE y a pozos con niveles; incendios, colonias, proyectos con financiamiento, pruebas de acuífero y fuentes inactivas.`),
+    tx(`${b('Next steps')}: what the findings point to, in WaterTAP's terms, and where to get help.`, `${b('Próximos pasos')}: a qué apuntan los resultados, en los términos de WaterTAP, y dónde pedir ayuda.`)])}
+  ${sec(tx('Tips', 'Consejos'), [
+    tx(`${b('Map · Data · Side by side')} at the top changes the layout. On a phone, the bar at the bottom switches between Choose, Map and Data.`,
+       `${b('Mapa · Datos · Lado a lado')} arriba cambia la disposición. En un teléfono, la barra de abajo cambia entre Elegir, Mapa y Datos.`),
+    tx(`${b('Legend and layers')} on the map adds every system, service areas, wells with water levels, the Drought Monitor, wildfires, colonias and OSE basins.`,
+       `${b('Leyenda y capas')} en el mapa agrega todos los sistemas, áreas de servicio, pozos con niveles, el Monitor de Sequía, incendios, colonias y cuencas de la OSE.`),
+    tx(`Hover over a label, or press and hold it on a phone, to see what it means.`, `Pase el cursor sobre una etiqueta, o manténgala presionada en un teléfono, para ver qué significa.`),
+    tx(`${b('Your choices')} (candidates, accepted matches, triggers, notes) stay in this browser; ${b('Save as file')} under the Systems list shares them.`,
+       `${b('Sus decisiones')} (candidatos, enlaces aceptados, umbrales, notas) se quedan en este navegador; ${b('Guardar como archivo')} bajo la lista de Sistemas las comparte.`),
+    tx(`${b('CSV downloads')} under the Systems list: the screening table, well matches and pumping checks for every system listed.`,
+       `${b('Descargas CSV')} bajo la lista de Sistemas: la tabla de evaluación, los enlaces de pozos y la revisión del bombeo de todos los sistemas de la lista.`),
+    tx(`${b('ES')} switches to Spanish; the round button switches light and dark.`, `${b('EN')} cambia a inglés; el botón redondo cambia entre claro y oscuro.`)])}
+  ${sec(tx('Help and data', 'Ayuda y datos'), [
+    tx(`The ${b('?')} button at the top opens the full Help: search it, and read how each status, trigger and check is worked out, and its limits.`,
+       `El botón ${b('?')} arriba abre la Ayuda completa: búsquela y lea cómo se calcula cada estado, umbral y revisión, y sus límites.`),
+    tx(`Data: NMED Drinking Water Bureau sources; the State Engineer's well records, meter reports and water rights; water levels from the NM Unified Water Data API (NMBGMR, USGS and others); the U.S. Drought Monitor; PRISM precipitation; and datasets from the Public Water Data Catalog.`,
+       `Datos: fuentes del Buró de Agua Potable de NMED; los registros de pozos, reportes de medidores y derechos de agua de la Oficina del Ingeniero Estatal; niveles del agua de la NM Unified Water Data API (NMBGMR, USGS y otros); el Monitor de Sequía de EE. UU.; la precipitación de PRISM; y conjuntos de datos del Catálogo Público de Datos del Agua.`),
+    tx(`It is a screening tool: the system and its operator know their own needs, and the triggers are planning values, not regulatory limits.`,
+       `Es una herramienta de evaluación: el sistema y su operador conocen sus propias necesidades, y los umbrales son valores de planificación, no límites reglamentarios.`)])}
+  </div>`;
+}
+let welReturn = null;
+function openWelcome(){
+  const m = $('welcome-modal'); if(!m) return;
+  $('wel-title').textContent = tx('Welcome to the Small Water Systems Drought Tool', 'Bienvenido a la Herramienta de Sequía para Sistemas de Agua Pequeños');
+  $('wel-body').innerHTML = welcomeHtml();
+  $('wel-off').checked = !!store.get('swsWelcomeOff', false);
+  $('wel-off-t').textContent = tx('Don\'t show this when the tool opens (Help can open it again)', 'No mostrar al abrir la herramienta (la Ayuda puede abrirla de nuevo)');
+  $('wel-help').textContent = tx('Open the full Help', 'Abrir la Ayuda completa'); $('wel-start').textContent = tx('Start', 'Empezar');
+  $('wel-close').setAttribute('aria-label', tx('Close', 'Cerrar'));
+  welReturn = document.activeElement; m.classList.remove('hidden'); $('wel-body').scrollTop = 0; $('wel-start').focus({preventScroll: true});
+}
+function closeWelcome(){
+  const m = $('welcome-modal'); if(!m || m.classList.contains('hidden')) return;
+  m.classList.add('hidden'); if(welReturn && welReturn.focus && document.contains(welReturn)) welReturn.focus({preventScroll: true}); welReturn = null;
+}
+function setupWelcome(){
+  if(!$('welcome-modal')) return;
+  $('wel-close').addEventListener('click', closeWelcome); $('wel-start').addEventListener('click', closeWelcome);
+  $('wel-help').addEventListener('click', () => { closeWelcome(); $('help-modal').classList.remove('hidden'); });
+  $('wel-off').addEventListener('change', e => store.set('swsWelcomeOff', e.target.checked));
+  $('welcome-modal').addEventListener('click', e => { if(e.target.id === 'welcome-modal') closeWelcome(); });
+  document.addEventListener('keydown', e => { if(e.key === 'Escape') closeWelcome();
+    if(e.key === 'Tab' && !$('welcome-modal').classList.contains('hidden')){   // keep the focus inside the card while it's open
+      const f = [...$('welcome-modal').querySelectorAll('button, input, a[href], [tabindex="0"]')].filter(x => x.offsetParent !== null);
+      if(f.length && e.shiftKey && document.activeElement === f[0]){ e.preventDefault(); f[f.length - 1].focus(); }
+      else if(f.length && !e.shiftKey && document.activeElement === f[f.length - 1]){ e.preventDefault(); f[0].focus(); } } });
+  // the link in Help (the Spanish Help replaces the body, so it's found by delegation)
+  $('help-body').addEventListener('click', e => { if(e.target.closest('#wel-open')){ e.preventDefault(); $('help-modal').classList.add('hidden'); openWelcome(); } });
+  if(!store.get('swsWelcomeOff', false) && !matchMedia('print').matches) openWelcome();
+}
+
 // ---- start ----------------------------------------------------------------------------------------------------------------------
 // If start-up fails (for example after a browser has kept an older copy of one file, or saved settings an older version wrote),
 // the saved list and layout settings are cleared and the page reloads once; if it fails again the error is shown.
@@ -2793,6 +2870,7 @@ function startUp(){
   $('help-close').addEventListener('click', () => $('help-modal').classList.add('hidden'));
   $('help-modal').addEventListener('click', e => { if(e.target.id === 'help-modal') $('help-modal').classList.add('hidden'); });
   document.addEventListener('keydown', e => { if(e.key === 'Escape') $('help-modal').classList.add('hidden'); });
+  setupWelcome();
   if(!D || !S.sys.length){ $('panel-head').innerHTML = '<div class="empty"><b>The data file is missing.</b><br>Put <code>data/water-systems.js</code> in this folder; build it with <code>python tools/build_water_systems.py</code>.</div>'; $('pill-data').textContent = 'No data file'; return; }
   $('pill-data').innerHTML = `<b>${S.sys.length.toLocaleString()}</b> public water systems · data ${esc(D.gen)}${D.harvest_through ? ' · meters through ' + D.harvest_through : ''}`;
   menuNote();

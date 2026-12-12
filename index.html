@@ -18,7 +18,7 @@
 <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.css">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link href="https://fonts.googleapis.com/css2?family=Spectral:ital,wght@0,400;0,500;0,600;0,700;1,400&family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600&display=swap" rel="stylesheet">
-<link rel="stylesheet" href="css/style.css?v=2026-12-04e">
+<link rel="stylesheet" href="css/style.css?v=2026-12-12a">
 </head>
 <body>
 
@@ -169,12 +169,20 @@
   <button type="button" data-view="panel"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 6h12 M8 12h12 M8 18h12 M4 6h.01 M4 12h.01 M4 18h.01"/></svg><span>Data <i id="mnav-n"></i></span></button>
 </nav>
 
+<div class="modal hidden" id="welcome-modal" role="dialog" aria-modal="true" aria-labelledby="wel-title">
+  <div class="modal-card wel-card">
+    <div class="modal-head"><h2 id="wel-title">Welcome</h2><div class="spacer"></div><button class="xbtn" id="wel-close" aria-label="Close">✕</button></div>
+    <div id="wel-body" tabindex="0" aria-labelledby="wel-title"></div>
+    <div class="wel-foot"><label class="chk"><input type="checkbox" id="wel-off"> <span id="wel-off-t">Don't show this when the tool opens</span></label><span class="spacer"></span>
+      <button type="button" class="btn" id="wel-help">Open the full Help</button><button type="button" class="btn primary" id="wel-start">Start</button></div>
+  </div>
+</div>
 <div class="modal hidden" id="help-modal" role="dialog" aria-modal="true" aria-labelledby="help-title">
   <div class="modal-card">
     <div class="modal-head"><h2 id="help-title">How the tool works</h2><div class="spacer"></div><button class="xbtn" id="help-close" aria-label="Close">✕</button></div>
     <div id="help-body" tabindex="0" aria-labelledby="help-title">
 <p>Built for <i>Enhancing drought resilience of small community drinking water systems in New Mexico</i> (NMBGMR, 2026–27): which small and very small community systems have water-level monitoring, how much they pump, and how their water levels compare with normal, with drought triggers set per system and a summary to print for hazard-mitigation plans.</p>
-<div class="h-start"><h3>Start here</h3><ol><li><b>Choose where and which:</b> the left panel. <b>Area Filter</b> picks counties, watersheds, or an area you draw or upload; <b>Data Filters</b> narrows by name, size, monitoring, drought and pumping.</li><li><b>Pick a system</b> in the <b>Systems</b> list or on the map.</li><li><b>Read it</b> in its tabs: <b>Overview</b> (wells, next steps, where to get help), <b>Water levels</b> (status and triggers), <b>Drought</b> and <b>Pumping</b>. <b>Summary</b> covers every system listed.</li><li><b>Print or share:</b> <b>Board summary</b> on the Overview tab prints one page; <b>Copy link</b> shares the view.</li></ol></div>
+<div class="h-start"><h3>Start here <button type="button" class="linkbtn" id="wel-open" data-no-i18n>Show the welcome card</button></h3><ol><li><b>Choose where and which:</b> the left panel. <b>Area Filter</b> picks counties, watersheds, or an area you draw or upload; <b>Data Filters</b> narrows by name, size, monitoring, drought and pumping.</li><li><b>Pick a system</b> in the <b>Systems</b> list or on the map.</li><li><b>Read it</b> in its tabs: <b>Overview</b> (wells, next steps, where to get help), <b>Water levels</b> (status and triggers), <b>Drought</b> and <b>Pumping</b>. <b>Summary</b> covers every system listed.</li><li><b>Print or share:</b> <b>Board summary</b> on the Overview tab prints one page; <b>Copy link</b> shares the view.</li></ol></div>
 <div class="h-tools"><label class="h-search"><span class="sr-only">Search the Help</span><input type="search" id="help-search" placeholder="Type a word: trigger, pumping, drought…" aria-label="Search the Help"></label><p class="h-nores" id="help-nores" hidden>Nothing in the Help matches.</p></div>
 <nav class="h-toc" aria-label="Contents"><b>Contents:</b> <a href="#h-choose" data-hsec="h-choose">Choosing systems and reading one</a> <a href="#h-status" data-hsec="h-status">Status and triggers</a> <a href="#h-views" data-hsec="h-views">Views, panels, map and charts</a> <a href="#h-terms" data-hsec="h-terms">Terms used</a> <a href="#h-data" data-hsec="h-data">Data</a> <a href="#h-pump" data-hsec="h-pump">Pumping data checks</a> <a href="#h-precip" data-hsec="h-precip">Precipitation and the drought indicator</a> <a href="#h-summary" data-hsec="h-summary">Summary</a> <a href="#h-share" data-hsec="h-share">Sharing, resetting and Spanish</a> <a href="#h-update" data-hsec="h-update">Updating</a></nav>
 <details class="hsec" id="h-choose" open><summary><h3>Choosing systems and reading one</h3></summary>
@@ -263,6 +271,7 @@
       </ul>
 </details>
 <details class="hsec" id="h-share"><summary><h3>Sharing, resetting and Spanish</h3></summary>
+<p><b>The welcome card</b> (how to use the tool, what a system's page holds, tips) opens each time the tool opens, until you tick <b>Don't show this when the tool opens</b>; that is kept in this browser. <b>Show the welcome card</b> at the top of this Help opens it again, and unticking the box brings it back at start-up.</p>
 <ul>
   <li><b>Español:</b> the <b>ES</b> button at the top shows the page in Spanish (<b>EN</b> goes back). The next steps, help, board summary and this Help are written in Spanish; the other labels are swapped from a translation table, and system, well and place names stay as recorded.</li>
   <li><b>Copy link</b> copies a link to the selected system along with the area and filters. A drawn or uploaded area is not part of the link. There are three resets, and none of them touches your candidates, matches, intake depths or triggers:
@@ -290,9 +299,9 @@
 <!-- Drought Monitor history: data/usdm.js is refreshed every Friday by .github/workflows/drought.yml (tools/build_drought.py) -->
 <script src="https://cdnjs.cloudflare.com/ajax/libs/pako/2.1.0/pako.min.js"></script>
 <script src="data/usdm.js?v=202612120954"></script>
-<script src="js/i18n-es.js?v=2026-12-04e"></script>
-<script src="js/i18n-es-help.js?v=2026-12-11c"></script>
+<script src="js/i18n-es.js?v=2026-12-12a"></script>
+<script src="js/i18n-es-help.js?v=2026-12-12a"></script>
 <script src="js/nm-water-methods.js?v=1.0.0"></script>
-<script src="js/app.js?v=2026-12-11c"></script>
+<script src="js/app.js?v=2026-12-12a"></script>
 </body>
 </html>

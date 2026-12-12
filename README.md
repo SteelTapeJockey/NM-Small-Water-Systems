@@ -81,6 +81,9 @@ The data file is a script rather than `.json` so the page also works when opened
   rules missed them. It matched 16 wells in 14 systems (Corona, El Creston, Estancia, Hillsboro, La Joya, La Lama, Madrid, Magdalena,
   Pendaries, Pie Town, Quemado, Reserve, Santa Clara, Sun Valley). Five wells listed under a system but 300 m or more from its supply
   wells (Pendaries WL-0054 to WL-0056, Questa QU-004, Truth or Consequences HS-002) stay nearby wells under the usual rules.
+- **Welcome card (Dec 12):** opens each time the tool opens (how to use it, what a system's page holds, tips, help and data, in
+  English or Spanish) until **Don't show this when the tool opens** is ticked (`swsWelcomeOff` in the browser's storage). **Show the
+  welcome card** at the top of Help reopens it; unticking the box there brings it back at start-up.
 - **Public Water Data Catalog datasets (Dec 11):** from the catalog of 16,186 public map layers (Cris Morton, Data Services, Sept 2026),
   the ones that bear on small water systems and drought, checked live. `tools/catalog_context.py` (run by the build after
   `cross_ids.py`, or alone) joins them by ID where the sources share one, by place where they don't: OSE water rights (All OSE Water
