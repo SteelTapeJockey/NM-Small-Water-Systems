@@ -142,7 +142,7 @@ const S = {sys: D ? D.systems : [], byId: new Map(), wl: D ? D.wl : [], sel: nul
   f: loadFilters()};
 // the systems are chosen in the left panel: one area (where) and the filters (which); the right panel shows them
 function defaultFilters(){ return {q: '', kind: 'small', mdw: false, size: '', type: '', office: '', pump: '', cand: false, radius: 2, since: 2020, depthTol: 30, unk: false, geo: true, monOff: [], dmOff: [], lvlOff: [], areas: [],
-  basemap: 'topo', lay: {all: false, areas: false, wells: false, dm: false, counties: false, huc8: false, fires: false, whp: false, flood: false, floodmap: false, colonias: false, basins: false, regs: false}}; }
+  basemap: 'terrain', lay: {all: false, areas: false, wells: false, dm: false, counties: false, huc8: false, fires: false, whp: false, flood: false, floodmap: false, publands: false, colonias: false, basins: false, regs: false}}; }
 function loadFilters(){
   const f = Object.assign(defaultFilters(), store.get('swsFilt', {}) || {}, {q: ''}), d = defaultFilters();
   if(!f.lay || typeof f.lay !== 'object') f.lay = d.lay;
@@ -571,13 +571,41 @@ function renderList(){
 }
 
 // ---- map ----------------------------------------------------------------------------------------------------------------------------
-// basemaps as in the Groundwater Chemistry Explorer: light gray switches to dark gray in the dark theme
+// Basemaps as in the Groundwater Chemistry Explorer: light gray switches to dark gray in the dark theme.
+// Esri's Topographic and Street tiles have public-land shading painted into the tiles themselves, which means it cannot be
+// switched off from here. Terrain is the same relief and labels with no land shading, so it is the default and anything to do
+// with land ownership comes from the Public lands layer, which can be switched off like every other layer. A basemap may be a
+// list, drawn in order: Terrain carries no labels of its own, so a reference overlay goes on top of it.
+const ESRI = 'https://server.arcgisonline.com/ArcGIS/rest/services/';
 const BASEMAPS = {
-  light: 'https://server.arcgisonline.com/ArcGIS/rest/services/Canvas/World_Light_Gray_Base/MapServer/tile/{z}/{y}/{x}',
-  dark: 'https://server.arcgisonline.com/ArcGIS/rest/services/Canvas/World_Dark_Gray_Base/MapServer/tile/{z}/{y}/{x}',
-  topo: 'https://server.arcgisonline.com/ArcGIS/rest/services/World_Topo_Map/MapServer/tile/{z}/{y}/{x}',
-  imagery: 'https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}'
+  light: ESRI + 'Canvas/World_Light_Gray_Base/MapServer/tile/{z}/{y}/{x}',
+  dark: ESRI + 'Canvas/World_Dark_Gray_Base/MapServer/tile/{z}/{y}/{x}',
+  terrain: [ESRI + 'Elevation/World_Hillshade/MapServer/tile/{z}/{y}/{x}', ESRI + 'Reference/World_Boundaries_and_Places/MapServer/tile/{z}/{y}/{x}'],
+  topo: ESRI + 'World_Topo_Map/MapServer/tile/{z}/{y}/{x}',
+  imagery: ESRI + 'World_Imagery/MapServer/tile/{z}/{y}/{x}'
 };
+const BASEMAP_MAXZOOM = {terrain: 19, topo: 19, imagery: 19, light: 19, dark: 19};   // every one of these is cached well past 19
+// Public lands, by the agency that manages the surface (BLM's national Surface Management Agency service, pre-drawn tiles).
+const SMA_URL = 'https://gis.blm.gov/arcgis/rest/services/lands/BLM_Natl_SMA_Cached_without_PriUnk/MapServer';
+// the agencies it draws in New Mexico, with the colours it draws them in, read from its own legend
+const SMA_KEY = [['BLM', 'Bureau of Land Management', 'Oficina de Administración de Tierras', [254, 230, 121]],
+  ['USFS', 'US Forest Service', 'Servicio Forestal de EE. UU.', [204, 235, 197]],
+  ['NPS', 'National Park Service', 'Servicio de Parques Nacionales', [202, 189, 220]],
+  ['BIA', 'Bureau of Indian Affairs (tribal land)', 'Oficina de Asuntos Indígenas (tierra tribal)', [253, 180, 108]],
+  ['USFW', 'US Fish and Wildlife', 'Servicio de Pesca y Vida Silvestre', [127, 204, 167]],
+  ['USBR', 'Bureau of Reclamation', 'Oficina de Reclamación', [255, 255, 179]],
+  ['DOD', 'Department of Defense', 'Departamento de Defensa', [251, 180, 206]],
+  ['OTHER', 'Other federal', 'Otra federal', [228, 196, 159]],
+  ['STATE', 'State', 'Estatal', [179, 227, 238]],
+  ['LOCAL', 'Local', 'Local', [143, 181, 190]],
+  ['PVT', 'Private', 'Privada', null]];
+// PRISM 30-year climate normals (1981-2010), from the copy NM EMNRD hosts through UNM's EDAC. PRISM itself publishes grids
+// to download rather than a map service, so this is the New Mexico service that serves them. Layer 1 is precipitation,
+// 2/3/4 are minimum, mean and maximum temperature; one identify returns all four, so a click gives the lot.
+const PRISM_MAP_URL = 'https://edacarc20.unm.edu/arcgis/rest/services/NMEMNRD/Climate_30yearData/MapServer';
+const PRISM_PPT_RAMP = [[205, 205, 255], [186, 177, 253], [167, 150, 250], [144, 123, 245], [126, 99, 243], [102, 77, 238], [81, 51, 235], [51, 31, 230], [0, 0, 225]];
+const PRISM_TMP_RAMP = [[36, 145, 199], [128, 180, 171], [191, 211, 137], [250, 250, 99], [253, 180, 69], [247, 110, 39], [232, 18, 18]];
+const smaName = code => { const r = SMA_KEY.find(x => x[0] === String(code || '').toUpperCase()); return r ? tx(r[1], r[2]) : (code || ''); };
 const COUNTY_URL = 'https://services3.arcgis.com/btGPJYeJkAc5Bpuh/ArcGIS/rest/services/Counties/FeatureServer/0/query?where=GEOID+LIKE+%2735%25%27&outFields=NAME,GEOID&outSR=4326&f=geojson&geometryPrecision=4';
 const HUC8_URL = "https://hydrowfs.nationalmap.gov/arcgis/rest/services/wbd/MapServer/4/query?where=states+LIKE+'%25NM%25'&outFields=huc8,name,states&outSR=4326&f=geojson&geometryPrecision=4";
 // ---- the area: one county, HUC-8, HUC-10, drawn area or uploaded boundary at a time ----------------------------------------
@@ -841,16 +869,23 @@ const LAYERS = [   // reference layers in the legend, in groups; state in S.f.la
   {g: 'Wildfire', k: 'whp', t: 'Wildfire hazard potential (USFS)', tip: 'Forest Service Wildfire Hazard Potential 2024: how hard a fire here would be to manage, in five classes. Hover for the class under the pointer, click for the class and what surrounds the point'},
   {g: 'Flood (FEMA)', k: 'flood', t: 'Flood hazard zones', tip: 'FEMA National Flood Hazard Layer flood zones, shown at every zoom; hover for the zone under the pointer, click for the zone, base flood elevation and depth. Zoomed out, one click covers a lot of ground and catches several zones, and it says how wide'},
   {g: 'Flood (FEMA)', k: 'floodmap', t: 'Where FEMA has mapped flooding', tip: 'Where a FEMA flood study exists at all. Outside it, no flood zone is drawn because none has been mapped, which is not the same as no flood risk'},
-  {g: 'Community and boundaries', k: 'colonias', t: 'Colonias (HUD)', tip: 'HUD colonia boundaries (through NMED); colonias qualify for set-aside infrastructure funding'},
-  {g: 'Community and boundaries', k: 'basins', t: 'OSE declared groundwater basins', tip: 'The groundwater basins the State Engineer has declared, where new wells need an OSE permit'},
-  {g: 'Community and boundaries', k: 'regs', t: 'OSE water-right regulation areas', tip: 'Critical management areas, well limits and other OSE rules for new appropriations and transfers'}
-];   // county and HUC-8 outlines are switched on in Area & search
-const RASTER_LAYERS = ['whp', 'flood', 'floodmap'];   // drawn as tiles by the publishing agency, not as polygons
+  {g: 'Climate (PRISM)', k: 'prismppt', t: 'Average yearly precipitation', tip: 'PRISM 30-year average yearly precipitation in inches (1981–2010), through NM EMNRD. Hover or click for the figure at a point; a click also gives the average low, mean and high temperature there'},
+  {g: 'Climate (PRISM)', k: 'prismtemp', t: 'Average temperature', tip: 'PRISM 30-year average temperature in °F (1981–2010), through NM EMNRD. Hover or click for the figure at a point; a click also gives the average low and high, and the yearly precipitation'},
+  {g: 'Land and boundaries', k: 'publands', t: 'Public lands', tip: 'Who manages the surface: BLM, Forest Service, Park Service, tribal land through the Bureau of Indian Affairs, state and the rest, from the BLM national Surface Management Agency layer. Hover for the manager under the pointer, click for more'},
+  {g: 'Land and boundaries', k: 'colonias', t: 'Colonias (HUD)', tip: 'HUD colonia boundaries (through NMED); colonias qualify for set-aside infrastructure funding'},
+  {g: 'Land and boundaries', k: 'basins', t: 'OSE declared groundwater basins', tip: 'The groundwater basins the State Engineer has declared, where new wells need an OSE permit'},
+  {g: 'Land and boundaries', k: 'regs', t: 'OSE water-right regulation areas', tip: 'Critical management areas, well limits and other OSE rules for new appropriations and transfers'},
+  {g: 'Land and boundaries', k: 'counties', t: 'County boundaries', tip: 'Every county outline. The same switch is in Area Filter; either one works'}
+];   // HUC-8 outlines are set aside for now; the switch is hidden in Area & search
+const RASTER_LAYERS = ['whp', 'flood', 'floodmap', 'publands', 'prismppt', 'prismtemp'];   // drawn as tiles by the publishing agency, not as polygons
 function setTiles(){
-  const k0 = S.f.basemap || 'topo', k = k0 === 'light' && document.documentElement.dataset.theme === 'dark' ? 'dark' : k0;
+  const k0 = S.f.basemap || 'terrain', k = k0 === 'light' && document.documentElement.dataset.theme === 'dark' ? 'dark' : k0;
   if(S.tileKey === k) return;
-  if(S.tiles) S.map.removeLayer(S.tiles);
-  S.tiles = L.tileLayer(BASEMAPS[k], {maxZoom: k === 'topo' || k === 'imagery' ? 19 : 16, attribution: 'Esri and contributors · NMED · NM OSE · NM Unified Water Data API · U.S. Drought Monitor · NIFC · HUD'}).addTo(S.map); S.tileKey = k;
+  (S.tiles || []).forEach(t => S.map.removeLayer(t));
+  const urls = [].concat(BASEMAPS[k]), mz = BASEMAP_MAXZOOM[k] || 16;
+  S.tiles = urls.map((u, i) => L.tileLayer(u, {maxZoom: mz,
+    attribution: i ? '' : 'Esri and contributors · NMED · NM OSE · NM Unified Water Data API · U.S. Drought Monitor · NIFC · HUD · BLM'}).addTo(S.map));
+  S.tileKey = k;
 }
 // a touch screen: map points take a tap up to 12 px outside their edge, and chart labels close by themselves (see swsTouch)
 const TOUCH = !!(window.matchMedia && matchMedia('(pointer: coarse)').matches) || navigator.maxTouchPoints > 0;
@@ -899,15 +934,18 @@ function buildMap(){
   lg.innerHTML = `<div class="lg-head" role="button" tabindex="0" aria-expanded="${!lg.classList.contains('collapsed')}"><span>Legend and layers</span><b>${lg.classList.contains('collapsed') ? '▸' : '▾'}</b></div>
     <div class="lg-body">
       <div id="lg-key"></div>
-      ${LAYERS.map((l, i) => `${i === 0 || LAYERS[i - 1].g !== l.g ? `<div class="lg-sec">${l.g}</div>` : ''}<label title="${esc(l.tip)}"><input type="checkbox" data-lay="${l.k}"> ${l.t}${l.k === 'all' ? ' <small>(' + S.sys.length.toLocaleString() + ')</small>' : ''}<small id="lay-n-${l.k}"></small></label>${l.k === 'wells' ? '<div class="lg-sub" id="lg-wells-key"></div>' : ''}${l.k === 'dm' ? '<div class="dmkey" title="D0 abnormally dry to D4 exceptional drought">' + DM_COLORS.map(c => `<span style="background:${c}"></span>`).join('') + '</div>' : ''}${l.k === 'whp' ? '<div class="dmkey" title="Very low to very high wildfire hazard potential">' + WHP_CLASSES.map(c => `<span style="background:rgb(${c[2].join(',')})"></span>`).join('') + '</div><div class="lg-sub" id="lg-whp-key"></div>' : ''}${l.k === 'flood' ? '<div class="lg-sub" id="lg-flood-key"></div>' : ''}`).join('')}
+      ${LAYERS.map((l, i) => `${i === 0 || LAYERS[i - 1].g !== l.g ? `<div class="lg-sec">${l.g}</div>` : ''}<label title="${esc(l.tip)}"><input type="checkbox" data-lay="${l.k}"> ${l.t}${l.k === 'all' ? ' <small>(' + S.sys.length.toLocaleString() + ')</small>' : ''}<small data-n="${l.k}"></small></label>${l.k === 'wells' ? '<div class="lg-sub" id="lg-wells-key"></div>' : ''}${l.k === 'dm' ? '<div class="dmkey" title="D0 abnormally dry to D4 exceptional drought">' + DM_COLORS.map(c => `<span style="background:${c}"></span>`).join('') + '</div>' : ''}${l.k === 'whp' ? '<div class="dmkey" title="Very low to very high wildfire hazard potential">' + WHP_CLASSES.map(c => `<span style="background:rgb(${c[2].join(',')})"></span>`).join('') + '</div><div class="lg-sub" id="lg-whp-key"></div>' : ''}${l.k === 'flood' ? '<div class="lg-sub" id="lg-flood-key"></div>' : ''}${l.k === 'publands' ? '<div class="lg-sub" id="lg-sma-key"></div>' : ''}${l.k === 'prismppt' ? '<div class="dmkey" title="Driest to wettest, 6 to 50 inches a year">' + PRISM_PPT_RAMP.map(c => `<span style="background:rgb(${c.join(',')})"></span>`).join('') + '</div><div class="lg-sub" id="lg-ppt-key"></div>' : ''}${l.k === 'prismtemp' ? '<div class="dmkey" title="Coldest to hottest, 29 to 65 °F">' + PRISM_TMP_RAMP.map(c => `<span style="background:rgb(${c.join(',')})"></span>`).join('') + '</div><div class="lg-sub" id="lg-tmp-key"></div>' : ''}`).join('')}
     </div>`;
   $('map').appendChild(lg);
   L.DomEvent.disableClickPropagation(lg); L.DomEvent.disableScrollPropagation(lg);
   const head = lg.querySelector('.lg-head'), toggle = () => { const shut = lg.classList.toggle('collapsed'); head.querySelector('b').textContent = shut ? '▸' : '▾'; head.setAttribute('aria-expanded', String(!shut)); store.set('swsLegendShut', shut); };
   head.addEventListener('click', toggle); head.addEventListener('keydown', e => { if(e.key === 'Enter' || e.key === ' '){ e.preventDefault(); toggle(); } });
-  document.querySelectorAll('input[data-lay]').forEach(inp => { inp.checked = !!S.f.lay[inp.dataset.lay]; inp.addEventListener('change', () => { S.f.lay[inp.dataset.lay] = inp.checked; saveFilters(); renderLayers(); renderMapSystems(); }); });
+  document.querySelectorAll('input[data-lay]').forEach(inp => { inp.checked = !!S.f.lay[inp.dataset.lay]; inp.addEventListener('change', () => {
+    const k = inp.dataset.lay; S.f.lay[k] = inp.checked;
+    document.querySelectorAll('input[data-lay="' + k + '"]').forEach(o => { o.checked = inp.checked; });   // the same layer may have a switch in another panel
+    saveFilters(); renderLayers(); renderMapSystems(); }); });
   lg.classList.toggle('all-on', !!S.f.lay.all);
-  $('basemap').value = S.f.basemap || 'topo';
+  $('basemap').value = S.f.basemap || 'terrain';
   $('basemap').addEventListener('change', e => { S.f.basemap = e.target.value; saveFilters(); setTiles(); });
   // the map follows its box (panel drags, enlarge, window size)
   let raf = null; new ResizeObserver(() => { if(raf) return; raf = requestAnimationFrame(() => { raf = null; S.map.invalidateSize({pan: false}); }); }).observe($('map'));
@@ -922,14 +960,14 @@ function buildMap(){
   let hovT = null;
   const dropTip = () => { clearTimeout(hovT); if(S.rastTip){ S.map.closeTooltip(S.rastTip); S.rastTip = null; } };
   S.map.on('mousemove', e => {
-    if(TOUCH || S.drawing || !(S.f.lay.whp || S.f.lay.flood)){ if(S.rastTip) dropTip(); return; }
+    if(TOUCH || S.drawing || !RASTER_LAYERS.some(k => S.f.lay[k])){ if(S.rastTip) dropTip(); return; }
     clearTimeout(hovT); const ll = e.latlng; hovT = setTimeout(() => hazardHover(ll), 300);
   });
   S.map.on('mouseout', dropTip);
   S.map.on('movestart', dropTip);
   S.map.on('click', e => {
     if(S.drawing || e.propagatedFrom || e.layer) return;   // a fire, colonia or system opens its own popup
-    if(!(S.f.lay.whp || S.f.lay.flood)) return;
+    if(!RASTER_LAYERS.some(k => S.f.lay[k])) return;
     const was = S.map._popup;
     setTimeout(() => { if(S.map._popup && S.map._popup !== was && S.map._popup.isOpen()) return; hazardPopup(e.latlng); }, 0);
   });
@@ -966,9 +1004,22 @@ const RASTER_DEF = {
   flood: () => new ArcTiles(NFHL_URL + '/export', {layers: 'show:28'}, {pane: 'rastPane', opacity: .85, maxZoom: 19,
     scaleWindow: NFHL_SCALE.zones, attribution: 'FEMA National Flood Hazard Layer'}),
   floodmap: () => new ArcTiles(NFHL_URL + '/export', {layers: 'show:0'}, {pane: 'rastPane', opacity: .5, maxZoom: 19,
-    scaleWindow: NFHL_SCALE.mapped, attribution: 'FEMA National Flood Hazard Layer'})
+    scaleWindow: NFHL_SCALE.mapped, attribution: 'FEMA National Flood Hazard Layer'}),
+  // BLM serves these already drawn, so they are plain tiles: no scale window to work around
+  publands: () => L.tileLayer(SMA_URL + '/tile/{z}/{y}/{x}', {pane: 'rastPane', opacity: .45, maxZoom: 19,
+    attribution: 'BLM Surface Management Agency'}),
+  prismppt: () => new ArcTiles(PRISM_MAP_URL + '/export', {layers: 'show:1'}, {pane: 'rastPane', opacity: .5, maxZoom: 19,
+    attribution: 'PRISM Climate Group, Oregon State University, through NM EMNRD'}),
+  prismtemp: () => new ArcTiles(PRISM_MAP_URL + '/export', {layers: 'show:3'}, {pane: 'rastPane', opacity: .5, maxZoom: 19,
+    attribution: 'PRISM Climate Group, Oregon State University, through NM EMNRD'})
 };
-const layNote = (k, txt) => { const el = $('lay-n-' + k); if(el) el.textContent = txt ? ' ' + txt : ''; };
+// A layer can have its switch in more than one panel (counties is in the legend and in Area Filter), so the count goes to
+// every place that shows it, and the legend's own spans carry data-n rather than a second copy of the same id.
+const layNote = (k, txt) => {
+  const t = txt ? ' ' + txt : '', el = $('lay-n-' + k);
+  if(el) el.textContent = t;
+  document.querySelectorAll('[data-n="' + k + '"]').forEach(e => { e.textContent = t; });
+};
 // switch the tile layers on and off without rebuilding them, so they don't flicker on every filter change
 function renderRasters(){
   S.rast = S.rast || {};
@@ -982,6 +1033,16 @@ function renderRasters(){
   layNote('whp', S.f.lay.whp ? '(2024)' : '');
   const fk = $('lg-flood-key');
   if(fk) fk.innerHTML = !S.f.lay.flood ? '' : FLD_KEY.map(([c, en, es]) => `<div class="lg-keyrow"><span class="lg-chip" style="background:${c}"></span><span>${esc(tx(en, es))}</span></div>`).join('');
+  const pk = $('lg-ppt-key');
+  if(pk) pk.textContent = !S.f.lay.prismppt ? '' : tx('About 6 in a year at the driest to about 50 in the wettest mountains. 1981–2010 average.',
+    'Unas 6 pulgadas al año en lo más seco y unas 50 en las montañas más húmedas. Promedio 1981–2010.');
+  const tk = $('lg-tmp-key');
+  if(tk) tk.textContent = !S.f.lay.prismtemp ? '' : tx('About 29 °F a year at the coldest to about 65 °F at the hottest. 1981–2010 average.',
+    'De unos 29 °F al año en lo más frío a unos 65 °F en lo más cálido. Promedio 1981–2010.');
+  const sk = $('lg-sma-key');
+  if(sk) sk.innerHTML = !S.f.lay.publands ? '' : SMA_KEY.filter(x => x[3])
+    .map(([, en, es, c]) => `<div class="lg-keyrow"><span class="lg-chip" style="background:rgb(${c.join(',')})"></span><span>${esc(tx(en, es))}</span></div>`).join('') +
+    `<div class="lg-keyrow"><span>${esc(tx('Land left blank is private, or not in the layer.', 'El terreno en blanco es privado, o no está en la capa.'))}</span></div>`;
   const wk = $('lg-whp-key');
   if(wk) wk.innerHTML = !S.f.lay.whp ? '' : esc(tx('Very low to very high. Towns, water and farmland carry no rating.',
     'De muy bajo a muy alto. Los pueblos, el agua y las tierras de cultivo no llevan clasificación.'));
@@ -1034,6 +1095,50 @@ const whpName = i => i == null ? null : tx(WHP_CLASSES[i][0], WHP_CLASSES[i][1])
 // zones. This is how wide it is, so the answer can say so rather than present one of them as the zone at the point.
 const clickSpanM = lat => 40075016.686 * Math.cos(lat * Math.PI / 180) / (256 * Math.pow(2, S.map.getZoom())) * 4;
 const fmtLen = m => m >= 1000 ? fmt(m / 1000, 1) + ' km' : fmt(Math.round(m)) + ' m';
+// One call gives precipitation and all three temperatures at a point, so either PRISM layer can report the lot.
+const prismPtCache = new Map();
+function prismSample(lat, lon){
+  const key = lat.toFixed(4) + ',' + lon.toFixed(4);
+  if(prismPtCache.has(key)) return prismPtCache.get(key);
+  const pr = (async () => {
+    const url = PRISM_MAP_URL + '/identify?' + new URLSearchParams({geometry: JSON.stringify({x: lon, y: lat}),
+      geometryType: 'esriGeometryPoint', sr: '4326', layers: 'all:1,2,3,4', tolerance: '2',
+      mapExtent: [lon - .1, lat - .1, lon + .1, lat + .1].join(','), imageDisplay: '256,256,96',
+      returnGeometry: 'false', f: 'json'});
+    const j = await retry1(async () => (await fetchT(url, null, 25000)).json());
+    if(j && j.error) throw new Error(j.error.message || 'error');
+    const out = {};
+    (j.results || []).forEach(r => {
+      const v = (r.attributes || {})['Pixel Value'], n = r.layerId;
+      const num = v == null || String(v).trim() === '' || String(v) === 'NoData' ? null : Number(v);
+      if(num == null || !isFinite(num)) return;
+      out[n === 1 ? 'ppt' : n === 2 ? 'tmin' : n === 3 ? 'tmean' : 'tmax'] = num;
+    });
+    return out;
+  })();
+  prismPtCache.set(key, pr); pr.catch(() => prismPtCache.delete(key));
+  return pr;
+}
+// Which agency manages the surface at a point. The tiles leave private land blank, but this still answers "Private" there,
+// which is a real answer and better than silence.
+const smaCache = new Map();
+function smaSample(lat, lon){
+  const key = lat.toFixed(4) + ',' + lon.toFixed(4);
+  if(smaCache.has(key)) return smaCache.get(key);
+  const pr = (async () => {
+    const url = SMA_URL + '/identify?' + new URLSearchParams({geometry: JSON.stringify({x: lon, y: lat}),
+      geometryType: 'esriGeometryPoint', sr: '4326', layers: 'all:1', tolerance: '2',
+      mapExtent: [lon - .05, lat - .05, lon + .05, lat + .05].join(','), imageDisplay: '256,256,96',
+      returnGeometry: 'false', f: 'json'});
+    const j = await retry1(async () => (await fetchT(url, null, 25000)).json());
+    if(j && j.error) throw new Error(j.error.message || 'error');
+    const a = ((j.results || [])[0] || {}).attributes || {};
+    const val = v => { const t = String(a[v] == null ? '' : a[v]).trim(); return !t || t === 'Null' || t === 'NULL' ? '' : t; };
+    return {agency: val('ADMIN_AGENCY_CODE'), dept: val('ADMIN_DEPT_CODE'), unit: val('ADMIN_UNIT_NAME'), state: val('ADMIN_ST')};
+  })();
+  smaCache.set(key, pr); pr.catch(() => smaCache.delete(key));
+  return pr;
+}
 // FEMA answers what flood zones cover a point; -9999 and 'Null' are its way of saying a value was not set
 const fldCache = new Map();
 let fldBusy = 0;   // FEMA matches within a few pixels of the click, so zoomed out it tests a lot of ground and can be slow
@@ -1081,6 +1186,19 @@ async function hazardHover(ll){
       parts.push(`<b>${tx('Wildfire hazard', 'Peligro de incendio')}:</b> ` + (nm || tx('no rating here', 'sin clasificación aquí')));
     }catch(e){ parts.push(`<b>${tx('Wildfire hazard', 'Peligro de incendio')}:</b> ` + tx('not reachable', 'no disponible')); }
   }
+  if(S.f.lay.prismppt || S.f.lay.prismtemp){
+    try{ const c = await prismSample(ll.lat, ll.lng), bits = [];
+      if(c.ppt != null) bits.push(fmt(c.ppt) + ' ' + tx('in a year', 'pulg al año'));
+      if(c.tmean != null) bits.push(fmt(c.tmean) + ' °F');
+      parts.push(`<b>${tx('PRISM', 'PRISM')}:</b> ` + (bits.length ? bits.join(' · ') : tx('no value here', 'sin valor aquí')));
+    }catch(e){ parts.push(`<b>${tx('PRISM', 'PRISM')}:</b> ` + tx('not reachable', 'no disponible')); }
+  }
+  if(S.f.lay.publands){
+    try{ const m = await smaSample(ll.lat, ll.lng);
+      parts.push(`<b>${tx('Public land', 'Terreno público')}:</b> ` +
+        (m.agency ? esc(smaName(m.agency)) : tx('not in the layer', 'no está en la capa')));
+    }catch(e){ parts.push(`<b>${tx('Public land', 'Terreno público')}:</b> ` + tx('not reachable', 'no disponible')); }
+  }
   if(S.f.lay.flood && (fldPending(ll.lat, ll.lng) || fldBusy < 2)){
     try{ const f = await fldSample(ll.lat, ll.lng), span = clickSpanM(ll.lat);
       const names = f.slice(0, 4).map(x => esc(x.zone)).join(', ') + (f.length > 4 ? ' +' + (f.length - 4) : '');
@@ -1112,6 +1230,31 @@ async function hazardPopup(ll){
       out.push(`<div class="pop-note">${tx('USDA Forest Service, Wildfire Risk to Communities 2024.', 'Servicio Forestal del USDA, Wildfire Risk to Communities 2024.')}</div>`);
     }catch(e){ out.push(`<div class="pop-row">${tx('The wildfire service did not answer.', 'El servicio de incendios no respondió.')}</div>`); }
   }
+  if(S.f.lay.prismppt || S.f.lay.prismtemp){
+    out.push(`<div class="pop-h">${tx('Climate here (PRISM 30-year average)', 'Clima aquí (promedio de 30 años de PRISM)')}</div>`);
+    try{
+      const c = await prismSample(ll.lat, ll.lng);
+      if(c.ppt == null && c.tmean == null) out.push(`<div class="pop-row">${tx('No value at this point.', 'Sin valor en este punto.')}</div>`);
+      if(c.ppt != null) out.push(`<div class="pop-row"><b>${tx('Precipitation', 'Precipitación')}:</b> ${fmt(c.ppt)} ${tx('inches a year', 'pulgadas al año')}</div>`);
+      if(c.tmean != null) out.push(`<div class="pop-row"><b>${tx('Temperature', 'Temperatura')}:</b> ${fmt(c.tmean)} °F ${tx('average', 'promedio')}` +
+        (c.tmin != null && c.tmax != null ? ` <span class="pop-sub">(${fmt(c.tmin)}–${fmt(c.tmax)} °F)</span>` : '') + '</div>');
+      out.push(`<div class="pop-note">${tx('PRISM Climate Group, Oregon State University, 1981–2010 normals, through NM EMNRD. The precipitation chart on a system\'s page uses PRISM too, as a yearly series back to 1895.', 'PRISM Climate Group, Universidad Estatal de Oregón, normales 1981–2010, a través de NM EMNRD. La gráfica de precipitación en la página de un sistema también usa PRISM, como serie anual desde 1895.')}</div>`);
+    }catch(e){ out.push(`<div class="pop-row">${tx('The PRISM service did not answer.', 'El servicio de PRISM no respondió.')}</div>`); }
+  }
+  if(S.f.lay.publands){
+    out.push(`<div class="pop-h">${tx('Public lands', 'Terrenos públicos')}</div>`);
+    try{
+      const m = await smaSample(ll.lat, ll.lng);
+      if(!m.agency) out.push(`<div class="pop-row">${tx('This point is not in the layer.', 'Este punto no está en la capa.')}</div>`);
+      else {
+        out.push(`<div class="pop-row"><b>${esc(smaName(m.agency))}</b></div>`);
+        if(m.unit) out.push(`<div class="pop-sub">${esc(m.unit)}</div>`);
+        if(m.dept && m.dept !== m.agency && m.dept !== 'PVT') out.push(`<div class="pop-row">${tx('Department', 'Departamento')}: ${esc(m.dept)}</div>`);
+        if(String(m.agency).toUpperCase() === 'PVT') out.push(`<div class="pop-note">${tx('Private land is not drawn on the map, but a click still reports it.', 'El terreno privado no se dibuja en el mapa, pero un clic aún lo informa.')}</div>`);
+      }
+      out.push(`<div class="pop-note">${tx('BLM national Surface Management Agency layer.', 'Capa nacional de Agencia de Administración de Superficie de la BLM.')}</div>`);
+    }catch(e){ out.push(`<div class="pop-row">${tx('The BLM service did not answer.', 'El servicio de la BLM no respondió.')}</div>`); }
+  }
   if(S.f.lay.flood){
     out.push(`<div class="pop-h">${tx('Flood hazard (FEMA)', 'Peligro de inundación (FEMA)')}</div>`);
     try{
@@ -1135,7 +1278,7 @@ async function renderLayers(){
   const g = S.layers.ref0, token = (S.layToken = (S.layToken || 0) + 1); g.clearLayers();
   $('map-legend').classList.toggle('all-on', !!S.f.lay.all);
   const ink = cssv('--ink-2'), muted = cssv('--muted'), accent = cssv('--accent');
-  const set = (k, txt) => { const el = $('lay-n-' + k); if(el) el.textContent = txt ? ' ' + txt : ''; };
+  const set = layNote;
   if(S.f.lay.areas){ let n = 0; S.sys.forEach(s => (s.area || []).forEach(r => { n++; L.polygon(r.map(p => [p[1], p[0]]), {pane: 'refPane', color: accent, weight: 1, fillOpacity: .05, interactive: false}).addTo(g); })); set('areas', '(' + S.sys.filter(s => s.area).length + ')'); } else set('areas');
   if(S.f.lay.dm){ if(S.drought) S.drought.forEach(f => f.rings.length && L.polygon(f.rings.map(r => r.map(p => [p[1], p[0]])), {pane: 'refPane', stroke: false, fillColor: DM_COLORS[f.dm], fillOpacity: .32, interactive: false}).addTo(g)); set('dm', S.drought ? '(' + droughtDate() + ')' : '(loading…)'); } else set('dm');
   for(const [k, url, label, col] of [['counties', COUNTY_URL, 'NAME', ink], ['huc8', HUC8_URL, 'name', '#2f7fc1']]){
@@ -3178,10 +3321,10 @@ function startUp(){
     S.f = Object.assign(d, {basemap: S.f.basemap, lay: S.f.lay}); saveFilters(); syncControls(); prepArea(); syncAreaControls(); drawArea(false);
     if(moved) refresh(); redraw(); toast('Area and filters reset: small community systems in all of New Mexico. The map and your choices are kept.'); };
   const resetMap = () => {
-    endDraw(); S.f.lay = defaultFilters().lay; S.f.basemap = 'topo'; saveFilters();
-    document.querySelectorAll('input[data-lay]').forEach(i => { i.checked = false; }); $('basemap').value = 'topo'; setTiles(); renderLayers(); renderMapSystems();
+    endDraw(); S.f.lay = defaultFilters().lay; S.f.basemap = 'terrain'; saveFilters();
+    document.querySelectorAll('input[data-lay]').forEach(i => { i.checked = false; }); $('basemap').value = 'terrain'; setTiles(); renderLayers(); renderMapSystems();
     if(S.f.areas.length && S.areaBounds) zoomArea(); else S.map.setView([34.4, -106.1], 6);
-    toast('Map reset: layers off, topographic basemap' + (S.f.areas.length ? ', zoomed to the area' + (S.f.areas.length > 1 ? 's' : '') : ', all of New Mexico')); };
+    toast('Map reset: layers off, terrain basemap' + (S.f.areas.length ? ', zoomed to the area' + (S.f.areas.length > 1 ? 's' : '') : ', all of New Mexico')); };
   $('map-reset').addEventListener('click', resetMap);
   document.addEventListener('keydown', e => { if(e.key === 'Escape' && S.drawing) endDraw(); });
   document.querySelector('#list thead').addEventListener('click', e => { const th = e.target.closest('th'); if(!th) return; const k = th.dataset.k; S.sort = {k, dir: S.sort.k === k ? -S.sort.dir : (k === 'name' ? 1 : -1)}; store.set('swsSort', S.sort); renderList(); });
@@ -3207,7 +3350,7 @@ function startUp(){
     endDraw(); S.f = Object.assign(defaultFilters(), {q: ''}); saveFilters(); syncControls();
     ['swsSideW', 'swsPanelW', 'swsLegendShut', 'swsSort'].forEach(k => store.set(k, null)); S.sort = {k: 'name', dir: 1};
     $('side').style.width = ''; $('panel').style.width = ''; document.body.classList.remove('v-data'); shut('side', false); shut('panel', false);
-    document.querySelectorAll('input[data-lay]').forEach(i => { i.checked = false; }); $('basemap').value = 'topo'; setTiles();
+    document.querySelectorAll('input[data-lay]').forEach(i => { i.checked = false; }); $('basemap').value = 'terrain'; setTiles();
     prepArea(); syncAreaControls(); drawArea(false); refresh(); renderLayers(); redraw(); mview('map'); toast('Settings reset. Candidates, matches, intake depths and triggers are kept.'); });
   syncControls();
   // installable on a phone's home screen: the offline helper keeps the last copy of each file and reading for when the signal drops

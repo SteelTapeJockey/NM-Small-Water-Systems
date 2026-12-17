@@ -32,7 +32,19 @@
   'Within': 'A menos de', 'within': 'a menos de', 'mi of a supply well': 'mi de un pozo de suministro', 'Count nearby wells of unknown depth': 'Contar pozos cercanos de profundidad desconocida',
   'Match by geologic unit where it\'s recorded': 'Comparar por unidad geológica donde esté registrada', 'Only candidates': 'Solo candidatos', 'Drought Monitor this week': 'Monitor de Sequía esta semana', 'Wildfire perimeters, last five years': 'Perímetros de incendios, últimos cinco años', 'Colonias (HUD)': 'Colonias (HUD)', 'OSE declared groundwater basins': 'Cuencas de agua subterránea declaradas por la OSE', 'OSE water-right regulation areas': 'Áreas con reglas de derechos de agua de la OSE',
   // legend groups and the flood and wildfire hazard layers
-  'Wildfire': 'Incendios forestales', 'Flood (FEMA)': 'Inundación (FEMA)', 'Community and boundaries': 'Comunidad y límites',
+  'Wildfire': 'Incendios forestales', 'Flood (FEMA)': 'Inundación (FEMA)', 'Land and boundaries': 'Terrenos y límites',
+  'Climate (PRISM)': 'Clima (PRISM)',
+  'Average yearly precipitation': 'Precipitación promedio anual', 'Average temperature': 'Temperatura promedio',
+  'PRISM 30-year average yearly precipitation in inches (1981–2010), through NM EMNRD. Hover or click for the figure at a point; a click also gives the average low, mean and high temperature there':
+    'Precipitación promedio anual de 30 años de PRISM en pulgadas (1981–2010), a través de NM EMNRD. Pase el puntero o haga clic para ver la cifra en un punto; un clic también da la temperatura mínima, media y máxima promedio ahí',
+  'PRISM 30-year average temperature in °F (1981–2010), through NM EMNRD. Hover or click for the figure at a point; a click also gives the average low and high, and the yearly precipitation':
+    'Temperatura promedio de 30 años de PRISM en °F (1981–2010), a través de NM EMNRD. Pase el puntero o haga clic para ver la cifra en un punto; un clic también da la mínima y máxima promedio, y la precipitación anual',
+  'Public lands': 'Terrenos públicos', 'County boundaries': 'Límites de condados',
+  'Terrain': 'Relieve', 'Topographic (shades public land)': 'Topográfico (sombrea terrenos públicos)',
+  'Who manages the surface: BLM, Forest Service, Park Service, tribal land through the Bureau of Indian Affairs, state and the rest, from the BLM national Surface Management Agency layer. Hover for the manager under the pointer, click for more':
+    'Quién administra la superficie: BLM, Servicio Forestal, Servicio de Parques, tierra tribal a través de la Oficina de Asuntos Indígenas, estatal y el resto, de la capa nacional de Agencia de Administración de Superficie de la BLM. Pase el puntero para ver quién administra debajo, haga clic para más',
+  'Every county outline. The same switch is in Area Filter; either one works':
+    'Cada contorno de condado. El mismo interruptor está en Filtro de área; cualquiera funciona',
   'Wildfire hazard potential (USFS)': 'Potencial de peligro de incendio (USFS)',
   'Flood hazard zones': 'Zonas de peligro de inundación', 'Where FEMA has mapped flooding': 'Dónde FEMA ha mapeado inundaciones',
   'Forest Service Wildfire Hazard Potential 2024: how hard a fire here would be to manage, in five classes. Hover for the class under the pointer, click for the class and what surrounds the point':
