@@ -18,7 +18,7 @@
 <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.css">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link href="https://fonts.googleapis.com/css2?family=Spectral:ital,wght@0,400;0,500;0,600;0,700;1,400&family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600&display=swap" rel="stylesheet">
-<link rel="stylesheet" href="css/style.css?v=2026-12-12a">
+<link rel="stylesheet" href="css/style.css?v=2026-12-16a">
 </head>
 <body>
 
@@ -240,7 +240,8 @@
         <li><b>Water rights</b> (Pumping tab): OSE's water-right records (All OSE Water Right Records) on each supply well's OSE record, joined by the record's POD number, so a record you accept brings its own rights. A right on several wells counts once. The permitted amount adds the rights with a status of permit, license, declaration or adjudicated; it is each right's total diversion, which can also cover wells outside the system. It is set beside the latest metered pumping, from the metered wells only. Each right links to its OSE summary in NMWRRS.</li>
         <li><b>Background</b> (Overview tab), from the datasets in the Public Water Data Catalog: the system's water planning region (OSE Regional Water System Areas, with a link to NMED Drinking Water Watch); the OSE declared groundwater basin and OSE water-right regulation areas (critical management areas, well limits) at its supply wells; RCAC regionalization alliances; wildfire perimeters since 2000 that contain a supply well, spring or intake (NIFC: the catalog's copy through NMED from 2019, NIFC's Interagency Fire Perimeter History before), and the Hermits Peak-Calf Canyon water systems; HUD colonias that hold a supply well or overlap the service area; the CDC Social Vulnerability Index of the census tract at the system; NMED Construction Programs Bureau projects and water infrastructure requests, matched by name and county (a county's name only to a county system), so check each one; OSE aquifer tests on its supply wells (pumping rate, transmissivity, specific capacity); and the wells and springs NMED lists as inactive for the system, with any water-level well at the same spot and any OSE number in the name.</li>
         <li><b>Drought impacts</b> (Drought tab): read live from NDMC's Drought Impact Reporter and Condition Monitoring Observer Reports for the system's county, the last three years. Reports are filed by county, so a statewide emergency appears in every county.</li>
-        <li><b>Map layers from the catalog:</b> wildfire perimeters of the last five years and this year's current ones (NIFC), HUD colonias, OSE declared groundwater basins and OSE water-right regulation areas, read live when switched on in the map legend.</li>
+        <li><b>Map layers from the catalog:</b> wildfire perimeters of the last five years and this year's current ones (NIFC), HUD colonias, OSE declared groundwater basins and OSE water-right regulation areas, read live when switched on in the map legend. Hover any of them for a short label, and click for its details.</li>
+        <li><b>Flood and wildfire hazard:</b> two groups in the map legend, drawn by the agencies that publish them. <b>Flood hazard zones</b> and <b>Where FEMA has mapped flooding</b> come from FEMA's National Flood Hazard Layer; the zones draw only once you zoom in, and where FEMA has not studied an area no zone is drawn at all, which is not the same as no flood risk &mdash; that is what the second layer is for. <b>Wildfire hazard potential</b> is the Forest Service's 2024 rating of how hard a fire here would be to manage, in five classes from very low to very high. Towns, open water and farmland carry no rating, so a point in a village can read blank while the ground around it is rated high. Hover either layer for a short reading; click for the full one &mdash; the flood zone with its base flood elevation and depth, and the wildfire class at the point together with what the surrounding 630 m holds.</li>
         <li><b>Looked at and left out:</b> OSE's real-time meters (none is on a supply well; nearly all are ditch flumes), NDMC's drought outlooks and its copies of USGS wells and streamflow (not updated since 2020–2022; the page reads USGS data from the source), and layers from outside New Mexico or not about water supply.</li>
       </ul>
 </details>
@@ -299,9 +300,9 @@
 <!-- Drought Monitor history: data/usdm.js is refreshed every Friday by .github/workflows/drought.yml (tools/build_drought.py) -->
 <script src="https://cdnjs.cloudflare.com/ajax/libs/pako/2.1.0/pako.min.js"></script>
 <script src="data/usdm.js?v=202612120954"></script>
-<script src="js/i18n-es.js?v=2026-12-12a"></script>
-<script src="js/i18n-es-help.js?v=2026-12-12a"></script>
+<script src="js/i18n-es.js?v=2026-12-16a"></script>
+<script src="js/i18n-es-help.js?v=2026-12-16a"></script>
 <script src="js/nm-water-methods.js?v=1.0.0"></script>
-<script src="js/app.js?v=2026-12-12a"></script>
+<script src="js/app.js?v=2026-12-16a"></script>
 </body>
 </html>

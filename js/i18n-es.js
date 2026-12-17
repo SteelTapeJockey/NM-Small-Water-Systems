@@ -31,6 +31,16 @@
   'Water-level monitoring': 'Monitoreo del nivel del agua', 'Monitoring': 'Monitoreo', 'Measured in or after': 'Medido en o después de', 'Nearby wells within': 'Pozos cercanos a menos de',
   'Within': 'A menos de', 'within': 'a menos de', 'mi of a supply well': 'mi de un pozo de suministro', 'Count nearby wells of unknown depth': 'Contar pozos cercanos de profundidad desconocida',
   'Match by geologic unit where it\'s recorded': 'Comparar por unidad geológica donde esté registrada', 'Only candidates': 'Solo candidatos', 'Drought Monitor this week': 'Monitor de Sequía esta semana', 'Wildfire perimeters, last five years': 'Perímetros de incendios, últimos cinco años', 'Colonias (HUD)': 'Colonias (HUD)', 'OSE declared groundwater basins': 'Cuencas de agua subterránea declaradas por la OSE', 'OSE water-right regulation areas': 'Áreas con reglas de derechos de agua de la OSE',
+  // legend groups and the flood and wildfire hazard layers
+  'Wildfire': 'Incendios forestales', 'Flood (FEMA)': 'Inundación (FEMA)', 'Community and boundaries': 'Comunidad y límites',
+  'Wildfire hazard potential (USFS)': 'Potencial de peligro de incendio (USFS)',
+  'Flood hazard zones': 'Zonas de peligro de inundación', 'Where FEMA has mapped flooding': 'Dónde FEMA ha mapeado inundaciones',
+  'Forest Service Wildfire Hazard Potential 2024: how hard a fire here would be to manage, in five classes. Hover for the class under the pointer, click for the class and what surrounds the point':
+    'Potencial de Peligro de Incendio 2024 del Servicio Forestal: qué tan difícil sería manejar un incendio aquí, en cinco clases. Pase el puntero para ver la clase debajo, haga clic para ver la clase y lo que rodea al punto',
+  'FEMA National Flood Hazard Layer flood zones. They draw once you zoom in; hover for the zone, click for the zone, base flood elevation and depth':
+    'Zonas de inundación de la Capa Nacional de Peligro de Inundación de FEMA. Se dibujan al acercar; pase el puntero para ver la zona, haga clic para ver la zona, la elevación base de inundación y la profundidad',
+  'Where a FEMA flood study exists at all. Outside it, no flood zone is drawn because none has been mapped, which is not the same as no flood risk':
+    'Dónde existe un estudio de inundación de FEMA. Fuera de esa área no se dibuja ninguna zona porque no se ha mapeado, lo cual no es lo mismo que no haber riesgo de inundación',
   'Water level now': 'Nivel del agua ahora', 'Level now': 'Nivel ahora', 'Your choices': 'Sus decisiones', 'Your choices:': 'Sus decisiones:', 'Save as file': 'Guardar como archivo', 'Load a file': 'Cargar un archivo',
   'Use these for every system': 'Usar estos para todos los sistemas', 'Change in Data Filters': 'Cambiar en Filtros de datos', 'in Data Filters.': 'en Filtros de datos.',
   // list

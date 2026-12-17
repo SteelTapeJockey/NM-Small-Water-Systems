@@ -142,7 +142,7 @@ const S = {sys: D ? D.systems : [], byId: new Map(), wl: D ? D.wl : [], sel: nul
   f: loadFilters()};
 // the systems are chosen in the left panel: one area (where) and the filters (which); the right panel shows them
 function defaultFilters(){ return {q: '', kind: 'small', mdw: false, size: '', type: '', office: '', pump: '', cand: false, radius: 2, since: 2020, depthTol: 30, unk: false, geo: true, monOff: [], dmOff: [], lvlOff: [], areas: [],
-  basemap: 'topo', lay: {all: false, areas: false, wells: false, dm: false, counties: false, huc8: false, fires: false, colonias: false, basins: false, regs: false}}; }
+  basemap: 'topo', lay: {all: false, areas: false, wells: false, dm: false, counties: false, huc8: false, fires: false, whp: false, flood: false, floodmap: false, colonias: false, basins: false, regs: false}}; }
 function loadFilters(){
   const f = Object.assign(defaultFilters(), store.get('swsFilt', {}) || {}, {q: ''}), d = defaultFilters();
   if(!f.lay || typeof f.lay !== 'object') f.lay = d.lay;
@@ -584,6 +584,30 @@ const HUC8_URL = "https://hydrowfs.nationalmap.gov/arcgis/rest/services/wbd/MapS
 // Counties and watersheds are matched by where the system is (the middle of its supply wells, placed by the build script);
 // drawn and uploaded areas by a point-in-polygon test of the same point.
 const WBD = 'https://hydrowfs.nationalmap.gov/arcgis/rest/services/wbd/MapServer/';
+// Hazard layers read live from the agencies that publish them: FEMA flood zones and the Forest Service's wildfire hazard.
+const NFHL_URL = 'https://hazards.fema.gov/arcgis/rest/services/public/NFHL/MapServer';
+const WHP_URL = 'https://imagery.geoplatform.gov/iipp/rest/services/Fire_Aviation/USFS_EDW_RMRS_WRC_WildfireHazardPotential/ImageServer';
+const NFHL_ZOOM = 14;   // FEMA draws the flood zones only at 1:36,112 or closer, which is this zoom
+// The five classes the wildfire service publishes, with the colours it draws them in (read from its own legend). A sampled
+// point is named by matching its colour, so the class is the service's own and not a guess at where its breaks fall.
+const WHP_CLASSES = [['Very Low', 'Muy bajo', [56, 168, 0]], ['Low', 'Bajo', [209, 255, 115]], ['Moderate', 'Moderado', [255, 255, 0]],
+  ['High', 'Alto', [255, 170, 0]], ['Very High', 'Muy alto', [255, 0, 0]]];
+// FEMA's own legend colours for the flood zones, so the key matches the tiles on the map
+const FLD_KEY = [['rgba(0,229,255,.55)', '1% annual chance (high risk)', '1% de probabilidad anual (riesgo alto)'],
+  ['rgba(255,129,0,.55)', '0.2% annual chance, or reduced by a levee', '0.2% de probabilidad anual, o reducido por un dique'],
+  ['rgba(242,229,116,.55)', 'Undetermined, or at risk behind a levee', 'Sin determinar, o en riesgo detrás de un dique'],
+  ['rgba(129,129,129,.55)', 'Future conditions 1% annual chance', '1% de probabilidad anual en condiciones futuras']];
+// What a FEMA zone letter means, in plain words
+function fldZoneTxt(z){
+  const k = String(z || '').toUpperCase();
+  if(/^(A|AE|AH|AO|AR|A99|A\d*)$/.test(k)) return tx('A 1% chance of flooding in any year (the 100-year floodplain). Flood insurance is required for a federally backed mortgage.',
+    'Un 1% de probabilidad de inundación en cualquier año (la llanura de inundación de 100 años). Se exige seguro contra inundaciones para una hipoteca con respaldo federal.');
+  if(/^(V|VE|V\d*)$/.test(k)) return tx('A 1% chance of flooding in any year, with wave action.', 'Un 1% de probabilidad de inundación en cualquier año, con oleaje.');
+  if(k === 'X' || k === 'B' || k === 'C') return tx('Outside the 1% chance floodplain. Some X areas still have a 0.2% chance in any year (the 500-year floodplain).',
+    'Fuera de la llanura del 1% de probabilidad. Algunas áreas X aún tienen un 0.2% de probabilidad en cualquier año (la llanura de 500 años).');
+  if(k === 'D') return tx('Flood hazard here has not been studied. That is not the same as low risk.', 'El peligro de inundación aquí no se ha estudiado. Eso no es lo mismo que riesgo bajo.');
+  return '';
+}
 const AREA_KIND = {county: 'County', huc8: 'HUC-8 subbasin', huc10: 'HUC-10 watershed', draw: 'Drawn area', file: 'Boundary file'};
 const huc8Names = {};
 const AREA_NAMES = (D && D.area_names) || {};
@@ -803,16 +827,20 @@ async function loadBoundary(fileList){
   return name;
 }
 
-const LAYERS = [   // reference layers in the legend; state in S.f.lay
-  {k: 'all', t: 'All public water systems', tip: 'Every system, not only those listed; click any of them for its page'},
-  {k: 'areas', t: 'Service areas (OSE)', tip: 'The State Engineer\'s outlines of public water system service areas'},
-  {k: 'wells', t: 'Wells with water levels near the systems listed', tip: 'Every well with water-level readings in the NM Unified Water Data API within the distance chosen in Data Filters of a listed system\'s supply wells; it follows that distance'},
-  {k: 'dm', t: 'Drought Monitor this week', tip: 'U.S. Drought Monitor, the current week'},
-  {k: 'fires', t: 'Wildfire perimeters, last five years', tip: 'NIFC fire perimeters in New Mexico for the last five years, and this year\'s current perimeters (through NMED); hover a fire for its name'},
-  {k: 'colonias', t: 'Colonias (HUD)', tip: 'HUD colonia boundaries (through NMED); colonias qualify for set-aside infrastructure funding'},
-  {k: 'basins', t: 'OSE declared groundwater basins', tip: 'The groundwater basins the State Engineer has declared, where new wells need an OSE permit'},
-  {k: 'regs', t: 'OSE water-right regulation areas', tip: 'Critical management areas, well limits and other OSE rules for new appropriations and transfers'}
+const LAYERS = [   // reference layers in the legend, in groups; state in S.f.lay
+  {g: 'Map layers', k: 'all', t: 'All public water systems', tip: 'Every system, not only those listed; click any of them for its page'},
+  {g: 'Map layers', k: 'areas', t: 'Service areas (OSE)', tip: 'The State Engineer\'s outlines of public water system service areas'},
+  {g: 'Map layers', k: 'wells', t: 'Wells with water levels near the systems listed', tip: 'Every well with water-level readings in the NM Unified Water Data API within the distance chosen in Data Filters of a listed system\'s supply wells; it follows that distance'},
+  {g: 'Drought', k: 'dm', t: 'Drought Monitor this week', tip: 'U.S. Drought Monitor, the current week'},
+  {g: 'Wildfire', k: 'fires', t: 'Wildfire perimeters, last five years', tip: 'NIFC fire perimeters in New Mexico for the last five years, and this year\'s current perimeters (through NMED); hover a fire for its name, click it for its details'},
+  {g: 'Wildfire', k: 'whp', t: 'Wildfire hazard potential (USFS)', tip: 'Forest Service Wildfire Hazard Potential 2024: how hard a fire here would be to manage, in five classes. Hover for the class under the pointer, click for the class and what surrounds the point'},
+  {g: 'Flood (FEMA)', k: 'flood', t: 'Flood hazard zones', tip: 'FEMA National Flood Hazard Layer flood zones. They draw once you zoom in; hover for the zone, click for the zone, base flood elevation and depth'},
+  {g: 'Flood (FEMA)', k: 'floodmap', t: 'Where FEMA has mapped flooding', tip: 'Where a FEMA flood study exists at all. Outside it, no flood zone is drawn because none has been mapped, which is not the same as no flood risk'},
+  {g: 'Community and boundaries', k: 'colonias', t: 'Colonias (HUD)', tip: 'HUD colonia boundaries (through NMED); colonias qualify for set-aside infrastructure funding'},
+  {g: 'Community and boundaries', k: 'basins', t: 'OSE declared groundwater basins', tip: 'The groundwater basins the State Engineer has declared, where new wells need an OSE permit'},
+  {g: 'Community and boundaries', k: 'regs', t: 'OSE water-right regulation areas', tip: 'Critical management areas, well limits and other OSE rules for new appropriations and transfers'}
 ];   // county and HUC-8 outlines are switched on in Area & search
+const RASTER_LAYERS = ['whp', 'flood', 'floodmap'];   // drawn as tiles by the publishing agency, not as polygons
 function setTiles(){
   const k0 = S.f.basemap || 'topo', k = k0 === 'light' && document.documentElement.dataset.theme === 'dark' ? 'dark' : k0;
   if(S.tileKey === k) return;
@@ -858,6 +886,7 @@ function legendKey(){
 function buildMap(){
   S.map = L.map('map', {preferCanvas: true, renderer: L.canvas({tolerance: TOUCH ? 12 : 3})}).setView([34.4, -106.1], 6); setTiles();
   S.map.createPane('refPane'); S.map.getPane('refPane').style.zIndex = 350;   // reference polygons under the markers
+  S.map.createPane('rastPane'); S.map.getPane('rastPane').style.zIndex = 250;   // hazard tiles under the reference polygons
   S.layers.ref0 = L.layerGroup().addTo(S.map); S.layers.area = L.layerGroup().addTo(S.map); S.layers.wells = L.layerGroup().addTo(S.map);
   S.layers.sys = L.layerGroup().addTo(S.map); S.layers.focus = L.layerGroup().addTo(S.map); S.layers.ref = L.layerGroup().addTo(S.map);
   const lg = document.createElement('div'); lg.id = 'map-legend';
@@ -865,8 +894,7 @@ function buildMap(){
   lg.innerHTML = `<div class="lg-head" role="button" tabindex="0" aria-expanded="${!lg.classList.contains('collapsed')}"><span>Legend and layers</span><b>${lg.classList.contains('collapsed') ? '▸' : '▾'}</b></div>
     <div class="lg-body">
       <div id="lg-key"></div>
-      <div class="lg-sec">Map layers</div>
-      ${LAYERS.map(l => `<label title="${esc(l.tip)}"><input type="checkbox" data-lay="${l.k}"> ${l.t}${l.k === 'all' ? ' <small>(' + S.sys.length.toLocaleString() + ')</small>' : ''}<small id="lay-n-${l.k}"></small></label>${l.k === 'wells' ? '<div class="lg-sub" id="lg-wells-key"></div>' : ''}${l.k === 'dm' ? '<div class="dmkey" title="D0 abnormally dry to D4 exceptional drought">' + DM_COLORS.map(c => `<span style="background:${c}"></span>`).join('') + '</div>' : ''}`).join('')}
+      ${LAYERS.map((l, i) => `${i === 0 || LAYERS[i - 1].g !== l.g ? `<div class="lg-sec">${l.g}</div>` : ''}<label title="${esc(l.tip)}"><input type="checkbox" data-lay="${l.k}"> ${l.t}${l.k === 'all' ? ' <small>(' + S.sys.length.toLocaleString() + ')</small>' : ''}<small id="lay-n-${l.k}"></small></label>${l.k === 'wells' ? '<div class="lg-sub" id="lg-wells-key"></div>' : ''}${l.k === 'dm' ? '<div class="dmkey" title="D0 abnormally dry to D4 exceptional drought">' + DM_COLORS.map(c => `<span style="background:${c}"></span>`).join('') + '</div>' : ''}${l.k === 'whp' ? '<div class="dmkey" title="Very low to very high wildfire hazard potential">' + WHP_CLASSES.map(c => `<span style="background:rgb(${c[2].join(',')})"></span>`).join('') + '</div><div class="lg-sub" id="lg-whp-key"></div>' : ''}${l.k === 'flood' ? '<div class="lg-sub" id="lg-flood-key"></div>' : ''}`).join('')}
     </div>`;
   $('map').appendChild(lg);
   L.DomEvent.disableClickPropagation(lg); L.DomEvent.disableScrollPropagation(lg);
@@ -884,12 +912,188 @@ function buildMap(){
     if(d.pts.length >= 3 && S.map.latLngToContainerPoint(d.pts[0]).distanceTo(S.map.latLngToContainerPoint(e.latlng)) < 10){ finishDraw(); return; }
     d.pts.push(e.latlng); sketch(); });
   S.map.on('dblclick', () => { if(S.drawing) finishDraw(); });
+  // hazard layers: keep the zoom note right, read the value under the pointer, and open the full reading on click
+  S.map.on('zoomend', () => { if(RASTER_LAYERS.some(k => S.f.lay[k])) renderRasters(); });
+  let hovT = null;
+  const dropTip = () => { clearTimeout(hovT); if(S.rastTip){ S.map.closeTooltip(S.rastTip); S.rastTip = null; } };
+  S.map.on('mousemove', e => {
+    if(TOUCH || S.drawing || !(S.f.lay.whp || S.f.lay.flood)){ if(S.rastTip) dropTip(); return; }
+    clearTimeout(hovT); const ll = e.latlng; hovT = setTimeout(() => hazardHover(ll), 300);
+  });
+  S.map.on('mouseout', dropTip);
+  S.map.on('movestart', dropTip);
+  S.map.on('click', e => {
+    if(S.drawing || e.propagatedFrom || e.layer) return;   // a fire, colonia or system opens its own popup
+    if(!(S.f.lay.whp || S.f.lay.flood)) return;
+    const was = S.map._popup;
+    setTimeout(() => { if(S.map._popup && S.map._popup !== was && S.map._popup.isOpen()) return; hazardPopup(e.latlng); }, 0);
+  });
 }
 const geoCache = new Map();
 async function geo(url){
   if(!geoCache.has(url)){ const p = fetchT(url, null, 60000).then(r => r.json()).then(j => { if(j && j.error) throw new Error(j.error.message || 'error'); return j; });
     geoCache.set(url, p); p.catch(() => geoCache.delete(url)); }   // a failure is not kept, so it is tried again
   return geoCache.get(url); }
+
+// ---- Hazard layers drawn as tiles by the agency that publishes them (FEMA flood, USFS wildfire hazard) -------------------
+// Each tile asks the service for that tile's own box, so nothing has to be downloaded for the whole state.
+const ArcTiles = L.TileLayer.extend({
+  initialize(url, extra, opts){ L.TileLayer.prototype.initialize.call(this, '', opts); this._svc = url; this._extra = extra || {}; },
+  getTileUrl(coords){
+    const b = this._tileCoordsToBounds(coords), P = L.CRS.EPSG3857,
+      sw = P.project(b.getSouthWest()), ne = P.project(b.getNorthEast()), sz = this.getTileSize();
+    return this._svc + '?' + new URLSearchParams(Object.assign({bbox: [sw.x, sw.y, ne.x, ne.y].join(','), bboxSR: '3857',
+      imageSR: '3857', size: sz.x + ',' + sz.y, format: 'png32', transparent: 'true', f: 'image'}, this._extra));
+  }
+});
+const RASTER_DEF = {
+  whp: () => new ArcTiles(WHP_URL + '/exportImage', {}, {pane: 'rastPane', opacity: .55, maxZoom: 19,
+    attribution: 'USDA Forest Service — Wildfire Risk to Communities'}),
+  flood: () => new ArcTiles(NFHL_URL + '/export', {layers: 'show:28', dpi: '96'}, {pane: 'rastPane', opacity: .85, maxZoom: 19,
+    attribution: 'FEMA National Flood Hazard Layer'}),
+  floodmap: () => new ArcTiles(NFHL_URL + '/export', {layers: 'show:0', dpi: '96'}, {pane: 'rastPane', opacity: .5, maxZoom: 19,
+    attribution: 'FEMA National Flood Hazard Layer'})
+};
+const layNote = (k, txt) => { const el = $('lay-n-' + k); if(el) el.textContent = txt ? ' ' + txt : ''; };
+// switch the tile layers on and off without rebuilding them, so they don't flicker on every filter change
+function renderRasters(){
+  S.rast = S.rast || {};
+  RASTER_LAYERS.forEach(k => {
+    const want = !!S.f.lay[k];
+    if(want && !S.rast[k]){ S.rast[k] = RASTER_DEF[k]().addTo(S.map); }
+    else if(!want && S.rast[k]){ S.map.removeLayer(S.rast[k]); delete S.rast[k]; }
+  });
+  const z = S.map.getZoom();
+  if(S.f.lay.flood) layNote('flood', z < NFHL_ZOOM ? tx('(zoom in to draw)', '(acerque para dibujar)') : '(' + tx('drawn', 'dibujado') + ')');
+  else layNote('flood');
+  layNote('floodmap', S.f.lay.floodmap ? '' : '');
+  layNote('whp', S.f.lay.whp ? '(2024)' : '');
+  const fk = $('lg-flood-key');
+  if(fk) fk.innerHTML = !S.f.lay.flood ? '' : FLD_KEY.map(([c, en, es]) => `<div class="lg-keyrow"><span class="lg-chip" style="background:${c}"></span><span>${esc(tx(en, es))}</span></div>`).join('');
+  const wk = $('lg-whp-key');
+  if(wk) wk.innerHTML = !S.f.lay.whp ? '' : esc(tx('Very low to very high. Towns, water and farmland carry no rating.',
+    'De muy bajo a muy alto. Los pueblos, el agua y las tierras de cultivo no llevan clasificación.'));
+}
+// ---- reading a hazard value at one point ---------------------------------------------------------------------------------
+// One small image from the wildfire service, read back as pixels: the class at the point and the classes around it.
+// Developed land, open water and farmland carry no rating at all, so a point can be blank while the ground around it is rated
+// high; that is why a click reports the surroundings and not only the point.
+const whpCache = new Map();
+function whpSample(lat, lon, n){
+  const key = n + ':' + lat.toFixed(4) + ',' + lon.toFixed(4);
+  if(whpCache.has(key)) return whpCache.get(key);
+  const pr = (async () => {
+    const P = L.CRS.EPSG3857, c = P.project(L.latLng(lat, lon)), h = n * 30 / 2,
+      url = WHP_URL + '/exportImage?' + new URLSearchParams({bbox: [c.x - h, c.y - h, c.x + h, c.y + h].join(','),
+        bboxSR: '3857', imageSR: '3857', size: n + ',' + n, format: 'png32', transparent: 'true', f: 'image'});
+    const bmp = await createImageBitmap(await (await fetchT(url, null, 20000)).blob());
+    const cv = document.createElement('canvas'); cv.width = cv.height = n;
+    const cx = cv.getContext('2d', {willReadFrequently: true}); cx.drawImage(bmp, 0, 0); if(bmp.close) bmp.close();
+    const d = cx.getImageData(0, 0, n, n).data, tally = WHP_CLASSES.map(() => 0), mid = n >> 1;
+    let blank = 0, at = null;
+    for(let j = 0; j < n; j++) for(let i = 0; i < n; i++){
+      const o = (j * n + i) * 4; let ci = null;
+      if(d[o + 3] < 128) blank++;
+      else { let bd = Infinity;
+        WHP_CLASSES.forEach(([, , rgb], k) => { const dd = (d[o] - rgb[0]) ** 2 + (d[o + 1] - rgb[1]) ** 2 + (d[o + 2] - rgb[2]) ** 2;
+          if(dd < bd){ bd = dd; ci = k; } });
+        tally[ci]++; }
+      if(i === mid && j === mid) at = ci;
+    }
+    return {at, tally, blank, total: n * n, metres: n * 30};
+  })();
+  whpCache.set(key, pr); pr.catch(() => whpCache.delete(key));
+  return pr;
+}
+const whpName = i => i == null ? null : tx(WHP_CLASSES[i][0], WHP_CLASSES[i][1]);
+// FEMA answers what flood zones cover a point; -9999 and 'Null' are its way of saying a value was not set
+const fldCache = new Map();
+function fldSample(lat, lon){
+  const key = lat.toFixed(4) + ',' + lon.toFixed(4);   // about 11 m, so moving the pointer a little reuses the answer
+  if(fldCache.has(key)) return fldCache.get(key);
+  const b = S.map.getBounds(), sz = S.map.getSize();
+  const pr = (async () => {
+    const url = NFHL_URL + '/identify?' + new URLSearchParams({geometry: JSON.stringify({x: lon, y: lat}),
+      geometryType: 'esriGeometryPoint', sr: '4326', layers: 'all:28', tolerance: '2',
+      mapExtent: [b.getWest(), b.getSouth(), b.getEast(), b.getNorth()].join(','),
+      imageDisplay: sz.x + ',' + sz.y + ',96', returnGeometry: 'false', f: 'json'});
+    const j = await (await fetchT(url, null, 20000)).json();
+    if(j && j.error) throw new Error(j.error.message || 'error');
+    const seen = new Set(), out = [];
+    (j.results || []).forEach(r => {
+      const a = r.attributes || {}, val = v => { const t = String(a[v] == null ? '' : a[v]).trim();
+        return !t || t === 'Null' || t === '-9999' || t === 'NULL' ? '' : t; };
+      const z = val('FLD_ZONE'), sub = val('ZONE_SUBTY'), k = z + '|' + sub;
+      if(!z || seen.has(k)) return; seen.add(k);
+      out.push({zone: z, sub, sfha: val('SFHA_TF') === 'T', bfe: val('STATIC_BFE'), depth: val('DEPTH'),
+        datum: val('V_DATUM'), unit: val('LEN_UNIT')});
+    });
+    return out;
+  })();
+  fldCache.set(key, pr); pr.catch(() => fldCache.delete(key));
+  return pr;
+}
+
+
+// ---- what the hazard layers say at one spot -----------------------------------------------------------------------------
+// Hovering gives the short version, clicking the full one. Both are read from the agencies live, so each says plainly when a
+// service didn't answer rather than leaving a blank that could be read as "no hazard".
+let hazTok = 0;
+async function hazardHover(ll){
+  const tok = ++hazTok, z = S.map.getZoom(), parts = [];
+  if(S.f.lay.whp){
+    try{ const r = await whpSample(ll.lat, ll.lng, 3); const nm = whpName(r.at);
+      parts.push(`<b>${tx('Wildfire hazard', 'Peligro de incendio')}:</b> ` + (nm || tx('no rating here', 'sin clasificación aquí')));
+    }catch(e){ parts.push(`<b>${tx('Wildfire hazard', 'Peligro de incendio')}:</b> ` + tx('not reachable', 'no disponible')); }
+  }
+  if(S.f.lay.flood){
+    if(z < NFHL_ZOOM) parts.push(`<b>${tx('Flood zone', 'Zona de inundación')}:</b> ` + tx('zoom in to read it', 'acerque para leerla'));
+    else try{ const f = await fldSample(ll.lat, ll.lng);
+      parts.push(`<b>${tx('Flood zone', 'Zona de inundación')}:</b> ` + (f.length ? f.map(x => esc(x.zone)).join(', ') : tx('none mapped here', 'ninguna mapeada aquí')));
+    }catch(e){ parts.push(`<b>${tx('Flood zone', 'Zona de inundación')}:</b> ` + tx('not reachable', 'no disponible')); }
+  }
+  if(tok !== hazTok || !parts.length) return;   // the pointer has moved on
+  if(!S.rastTip) S.rastTip = L.tooltip({direction: 'top', offset: [0, -4], className: 'sws-rast-tip', opacity: .97});
+  S.rastTip.setLatLng(ll).setContent(parts.join('<br>') + `<span class="tip-more">${tx('click for more', 'clic para más')}</span>`);
+  S.map.openTooltip(S.rastTip);
+}
+async function hazardPopup(ll){
+  const pop = L.popup({className: 'sws-pop', maxWidth: 320, autoPan: true}).setLatLng(ll)
+    .setContent(`<div class="pop-load">${tx('Reading the hazard layers…', 'Leyendo las capas de peligro…')}</div>`).openOn(S.map);
+  const out = [];
+  if(S.f.lay.whp){
+    out.push(`<div class="pop-h">${tx('Wildfire hazard potential', 'Potencial de peligro de incendio')}</div>`);
+    try{
+      const r = await whpSample(ll.lat, ll.lng, 21), nm = whpName(r.at), rated = r.total - r.blank;
+      out.push(`<div class="pop-row"><b>${tx('At this point', 'En este punto')}:</b> ` +
+        (nm ? esc(nm) : tx('no rating — town, open water or farmland', 'sin clasificación — pueblo, agua o tierra de cultivo')) + '</div>');
+      if(rated){
+        const rows = WHP_CLASSES.map(([en, es], k) => [tx(en, es), r.tally[k]]).filter(x => x[1])
+          .map(([n2, c]) => `${esc(n2)} ${Math.round(c / rated * 100)}%`);
+        out.push(`<div class="pop-row">${tx('Within', 'Dentro de')} ${fmt(r.metres)} m: ${rows.join(', ')}</div>`);
+      }
+      if(r.blank) out.push(`<div class="pop-note">${Math.round(r.blank / r.total * 100)}% ${tx('of the ground in that box carries no rating, so read the point together with what is around it.', 'del terreno en esa caja no lleva clasificación, así que lea el punto junto con lo que lo rodea.')}</div>`);
+      out.push(`<div class="pop-note">${tx('USDA Forest Service, Wildfire Risk to Communities 2024.', 'Servicio Forestal del USDA, Wildfire Risk to Communities 2024.')}</div>`);
+    }catch(e){ out.push(`<div class="pop-row">${tx('The wildfire service did not answer.', 'El servicio de incendios no respondió.')}</div>`); }
+  }
+  if(S.f.lay.flood){
+    out.push(`<div class="pop-h">${tx('Flood hazard (FEMA)', 'Peligro de inundación (FEMA)')}</div>`);
+    if(S.map.getZoom() < NFHL_ZOOM) out.push(`<div class="pop-row">${tx('Zoom in to read the flood zone here.', 'Acerque para leer la zona de inundación aquí.')}</div>`);
+    else try{
+      const f = await fldSample(ll.lat, ll.lng);
+      if(!f.length) out.push(`<div class="pop-row">${tx('No flood zone mapped at this point. Where FEMA has not studied an area, that is not the same as low risk.', 'Ninguna zona de inundación mapeada en este punto. Donde FEMA no ha estudiado un área, eso no es lo mismo que riesgo bajo.')}</div>`);
+      f.forEach(x => {
+        out.push(`<div class="pop-row"><b>${tx('Zone', 'Zona')} ${esc(x.zone)}</b>${x.sfha ? ' · ' + tx('Special Flood Hazard Area', 'Área Especial de Peligro de Inundación') : ''}</div>`);
+        if(x.sub) out.push(`<div class="pop-sub">${esc(x.sub)}</div>`);
+        if(x.bfe) out.push(`<div class="pop-row">${tx('Base flood elevation', 'Elevación base de inundación')}: ${esc(x.bfe)}${x.unit ? ' ' + esc(x.unit.toLowerCase()) : ''}${x.datum ? ' ' + esc(x.datum) : ''}</div>`);
+        if(x.depth) out.push(`<div class="pop-row">${tx('Depth', 'Profundidad')}: ${esc(x.depth)}${x.unit ? ' ' + esc(x.unit.toLowerCase()) : ''}</div>`);
+        const t = fldZoneTxt(x.zone); if(t) out.push(`<div class="pop-note">${esc(t)}</div>`);
+      });
+    }catch(e){ out.push(`<div class="pop-row">${tx('The FEMA service did not answer.', 'El servicio de FEMA no respondió.')}</div>`); }
+  }
+  if(pop.isOpen()) pop.setContent(out.join('') || `<div class="pop-row">${tx('Nothing to read here.', 'Nada que leer aquí.')}</div>`);
+}
+
 async function renderLayers(){
   const g = S.layers.ref0, token = (S.layToken = (S.layToken || 0) + 1); g.clearLayers();
   $('map-legend').classList.toggle('all-on', !!S.f.lay.all);
@@ -914,11 +1118,25 @@ async function renderLayers(){
   const CAT = {
     fires: {urls: [...Array.from({length: 6}, (_, i) => yr - 5 + i).filter(y => y >= 2000 && y < yr).map(y => gq(NMEDS + 'nifc/historic_wildfires/MapServer/' + (y - 2000), 'name,year,acres')),
                    gq(NMEDS + 'nifc/active_fire_perimeters/MapServer/0', 'POLY_INCIDENTNAME,POLY_DATECURRENT,POLY_GISACRES')],
-      style: {color: '#c2410c', weight: 1, fillColor: '#ea580c', fillOpacity: .18}, tip: p => p.name ? `${p.name} ${p.year || ''}${p.acres ? ' · ' + fmt(p.acres) + ' acres' : ''}` : `${p.POLY_INCIDENTNAME || 'Fire'} (current${p.POLY_DATECURRENT ? ', ' + String(p.POLY_DATECURRENT).slice(0, 10) : ''})`},
+      style: {color: '#c2410c', weight: 1, fillColor: '#ea580c', fillOpacity: .18}, tip: p => p.name ? `${p.name} ${p.year || ''}${p.acres ? ' · ' + fmt(p.acres) + ' acres' : ''}` : `${p.POLY_INCIDENTNAME || 'Fire'} (current${p.POLY_DATECURRENT ? ', ' + String(p.POLY_DATECURRENT).slice(0, 10) : ''})`,
+      pop: p => { const cur = !p.name, nm = cur ? (p.POLY_INCIDENTNAME || tx('Fire', 'Incendio')) : p.name, ac = cur ? p.POLY_GISACRES : p.acres;
+        return `<b>${esc(nm)}</b><div class="pop-sub">${cur ? tx('Burning now', 'Activo ahora') : tx('Fire perimeter', 'Perímetro de incendio') + (p.year ? ' · ' + esc(p.year) : '')}</div>` +
+          (ac ? `<div class="pop-row">${fmt(ac)} ${tx('acres', 'acres')}</div>` : '') +
+          (cur && p.POLY_DATECURRENT ? `<div class="pop-row">${tx('As of', 'Al')} ${esc(String(p.POLY_DATECURRENT).slice(0, 10))}</div>` : '') +
+          `<div class="pop-note">${tx('A burned watershed can send ash and sediment into a water source for years afterwards.', 'Una cuenca quemada puede enviar ceniza y sedimento a una fuente de agua por años.')}</div>`; }},
     colonias: {urls: [gq(NMEDS + 'hud/colonias/MapServer/0', 'COLONIA,COUNTY,WATER,SEWER')], style: {color: '#7c3aed', weight: 1, fillColor: '#8b5cf6', fillOpacity: .15},
-      tip: p => `${p.COLONIA || 'Colonia'} · ${p.COUNTY || ''}${p.WATER ? ' · water ' + p.WATER : ''}${p.SEWER ? ' · sewer ' + p.SEWER : ''}`},
-    basins: {urls: [gq(OSES + 'DeclaredGroundwaterBasins/FeatureServer/0', 'Basin,basin_desc')], style: {color: '#0e7490', weight: 1.2, fill: false, opacity: .8}, tip: p => (p.basin_desc || p.Basin || '') + ' Basin (OSE declared)'},
-    regs: {urls: [gq(OSES + 'WaterRight_Regulations/FeatureServer/0', 'Name,reg_type,effect_date')], style: {color: '#b45309', weight: 1, dashArray: '4 3', fillColor: '#f59e0b', fillOpacity: .08}, tip: p => `${p.Name || 'Regulation area'}${p.reg_type ? ' · ' + p.reg_type : ''}`}
+      tip: p => `${p.COLONIA || 'Colonia'} · ${p.COUNTY || ''}${p.WATER ? ' · water ' + p.WATER : ''}${p.SEWER ? ' · sewer ' + p.SEWER : ''}`,
+      pop: p => `<b>${esc(p.COLONIA || 'Colonia')}</b>` + (p.COUNTY ? `<div class="pop-sub">${esc(p.COUNTY)}${tx(' County', '')}</div>` : '') +
+        (p.WATER ? `<div class="pop-row">${tx('Water service', 'Servicio de agua')}: ${esc(p.WATER)}</div>` : '') +
+        (p.SEWER ? `<div class="pop-row">${tx('Sewer service', 'Servicio de drenaje')}: ${esc(p.SEWER)}</div>` : '') +
+        `<div class="pop-note">${tx('Colonias qualify for set-aside infrastructure funding (Colonias Infrastructure Fund, USDA, CDBG).', 'Las colonias califican para fondos reservados de infraestructura (Colonias Infrastructure Fund, USDA, CDBG).')}</div>`},
+    basins: {urls: [gq(OSES + 'DeclaredGroundwaterBasins/FeatureServer/0', 'Basin,basin_desc')], style: {color: '#0e7490', weight: 1.2, fill: false, opacity: .8}, tip: p => (p.basin_desc || p.Basin || '') + ' Basin (OSE declared)',
+      pop: p => `<b>${esc(p.basin_desc || p.Basin || tx('Declared basin', 'Cuenca declarada'))}</b><div class="pop-sub">${tx('OSE declared groundwater basin', 'Cuenca de agua subterránea declarada por la OSE')}</div>` +
+        `<div class="pop-note">${tx('Inside a declared basin a new well, or a change to an existing one, needs a permit from the State Engineer.', 'Dentro de una cuenca declarada, un pozo nuevo, o un cambio a uno existente, necesita un permiso del Ingeniero Estatal.')}</div>`},
+    regs: {urls: [gq(OSES + 'WaterRight_Regulations/FeatureServer/0', 'Name,reg_type,effect_date')], style: {color: '#b45309', weight: 1, dashArray: '4 3', fillColor: '#f59e0b', fillOpacity: .08}, tip: p => `${p.Name || 'Regulation area'}${p.reg_type ? ' · ' + p.reg_type : ''}`,
+      pop: p => `<b>${esc(p.Name || tx('Regulation area', 'Área con reglas'))}</b>` + (p.reg_type ? `<div class="pop-sub">${esc(p.reg_type)}</div>` : '') +
+        (p.effect_date ? `<div class="pop-row">${tx('In effect from', 'En vigor desde')} ${esc(String(p.effect_date).slice(0, 10))}</div>` : '') +
+        `<div class="pop-note">${tx('OSE rules here limit new appropriations and transfers of water rights.', 'Las reglas de la OSE aquí limitan las nuevas apropiaciones y transferencias de derechos de agua.')}</div>`}
   };
   for(const [k, c] of Object.entries(CAT)){
     if(!S.f.lay[k]){ set(k); continue; }
@@ -926,9 +1144,14 @@ async function renderLayers(){
     const res = await Promise.allSettled(c.urls.map(u => geo(u))); if(token !== S.layToken) return;
     let n = 0;
     res.forEach(r => { if(r.status !== 'fulfilled') return; n += (r.value.features || []).length;
-      L.geoJSON(r.value, {pane: 'refPane', style: c.style, onEachFeature: (f, l) => l.bindTooltip(esc(c.tip(f.properties || {})), {sticky: true})}).addTo(g); });
+      L.geoJSON(r.value, {pane: 'refPane', style: c.style, onEachFeature: (f, l) => {
+        const pr = f.properties || {};
+        l.bindTooltip(esc(c.tip(pr)) + (c.pop ? '<span class="tip-more">' + tx('click for more', 'clic para más') + '</span>' : ''), {sticky: true});
+        if(c.pop) l.bindPopup(() => c.pop(pr), {className: 'sws-pop', maxWidth: 300, autoPan: true});
+      }}).addTo(g); });
     set(k, res.every(r => r.status !== 'fulfilled') ? '(not reachable)' : '(' + n.toLocaleString() + ')');
   }
+  renderRasters();
   renderWellsLayer();
 }
 // the wells within the chosen distance of the listed systems' supply wells (all of them, counted or not), redrawn when the distance,
@@ -2790,8 +3013,8 @@ function welcomeHtml(){
   ${sec(tx('Tips', 'Consejos'), [
     tx(`${b('Map · Data · Side by side')} at the top changes the layout. On a phone, the bar at the bottom switches between Choose, Map and Data.`,
        `${b('Mapa · Datos · Lado a lado')} arriba cambia la disposición. En un teléfono, la barra de abajo cambia entre Elegir, Mapa y Datos.`),
-    tx(`${b('Legend and layers')} on the map adds every system, service areas, wells with water levels, the Drought Monitor, wildfires, colonias and OSE basins.`,
-       `${b('Leyenda y capas')} en el mapa agrega todos los sistemas, áreas de servicio, pozos con niveles, el Monitor de Sequía, incendios, colonias y cuencas de la OSE.`),
+    tx(`${b('Legend and layers')} on the map is grouped: systems and wells, drought, wildfire (perimeters and the Forest Service hazard rating), flood (FEMA zones and where FEMA has mapped), and community and boundaries. Hover a layer for a short reading, click for the details.`,
+       `${b('Leyenda y capas')} en el mapa está agrupado: sistemas y pozos, sequía, incendios (perímetros y la clasificación de peligro del Servicio Forestal), inundación (zonas de FEMA y dónde FEMA ha mapeado), y comunidad y límites. Pase el puntero sobre una capa para una lectura breve, haga clic para los detalles.`),
     tx(`Hover over a label, or press and hold it on a phone, to see what it means.`, `Pase el cursor sobre una etiqueta, o manténgala presionada en un teléfono, para ver qué significa.`),
     tx(`${b('Your choices')} (candidates, accepted matches, triggers, notes) stay in this browser; ${b('Save as file')} under the Systems list shares them.`,
        `${b('Sus decisiones')} (candidatos, enlaces aceptados, umbrales, notas) se quedan en este navegador; ${b('Guardar como archivo')} bajo la lista de Sistemas las comparte.`),
