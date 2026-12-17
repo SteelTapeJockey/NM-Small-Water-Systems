@@ -599,10 +599,20 @@ const SMA_KEY = [['BLM', 'Bureau of Land Management', 'Oficina de Administració
   ['STATE', 'State', 'Estatal', [179, 227, 238]],
   ['LOCAL', 'Local', 'Local', [143, 181, 190]],
   ['PVT', 'Private', 'Privada', null]];
-// PRISM 30-year climate normals (1981-2010), from the copy NM EMNRD hosts through UNM's EDAC. PRISM itself publishes grids
-// to download rather than a map service, so this is the New Mexico service that serves them. Layer 1 is precipitation,
-// 2/3/4 are minimum, mean and maximum temperature; one identify returns all four, so a click gives the lot.
+// PRISM normals on the map. PRISM itself publishes grids to download rather than a map service, so these come from the
+// services that host them, and the two variables sit on different periods for a reason:
+//  - Precipitation: the current 1991-2020 normals (version M4), from Portland State's copy for the USDA-NRCS National Water
+//    and Climate Center. It answers a point, but draws as a grey stretch across the whole CONUS range by default, so a
+//    rendering rule stretches it over the range New Mexico actually covers and colours it.
+//  - Temperature: still the 1981-2010 normals from NM EMNRD through UNM's EDAC. Every 1991-2020 temperature service that can
+//    be reached is tiles-only and cannot answer a click, and the value under the pointer is the point of these layers.
+// Each label says which period it is, so the two are not read as one.
 const PRISM_MAP_URL = 'https://edacarc20.unm.edu/arcgis/rest/services/NMEMNRD/Climate_30yearData/MapServer';
+const PRISM_PPT_URL = 'https://basins.geog.pdx.edu/arcgis/rest/services/BAGIS_PRISM_1991_2020/Prism_Precipitation_annual/ImageServer';
+// stretched over 6 to 40 inches, which is about what New Mexico runs, then coloured; an explicit ColorRamp is ignored by
+// this service, a named one is not
+const PRISM_PPT_RULE = JSON.stringify({rasterFunction: 'Colormap', rasterFunctionArguments: {ColorrampName: 'Blue Bright',
+  Raster: {rasterFunction: 'Stretch', rasterFunctionArguments: {StretchType: 5, Min: 0, Max: 255, Statistics: [[6, 40, 0, 0]], DRA: false, UseGamma: false}}}});
 const PRISM_PPT_RAMP = [[205, 205, 255], [186, 177, 253], [167, 150, 250], [144, 123, 245], [126, 99, 243], [102, 77, 238], [81, 51, 235], [51, 31, 230], [0, 0, 225]];
 const PRISM_TMP_RAMP = [[36, 145, 199], [128, 180, 171], [191, 211, 137], [250, 250, 99], [253, 180, 69], [247, 110, 39], [232, 18, 18]];
 const smaName = code => { const r = SMA_KEY.find(x => x[0] === String(code || '').toUpperCase()); return r ? tx(r[1], r[2]) : (code || ''); };
@@ -869,8 +879,8 @@ const LAYERS = [   // reference layers in the legend, in groups; state in S.f.la
   {g: 'Wildfire', k: 'whp', t: 'Wildfire hazard potential (USFS)', tip: 'Forest Service Wildfire Hazard Potential 2024: how hard a fire here would be to manage, in five classes. Hover for the class under the pointer, click for the class and what surrounds the point'},
   {g: 'Flood (FEMA)', k: 'flood', t: 'Flood hazard zones', tip: 'FEMA National Flood Hazard Layer flood zones, shown at every zoom; hover for the zone under the pointer, click for the zone, base flood elevation and depth. Zoomed out, one click covers a lot of ground and catches several zones, and it says how wide'},
   {g: 'Flood (FEMA)', k: 'floodmap', t: 'Where FEMA has mapped flooding', tip: 'Where a FEMA flood study exists at all. Outside it, no flood zone is drawn because none has been mapped, which is not the same as no flood risk'},
-  {g: 'Climate (PRISM)', k: 'prismppt', t: 'Average yearly precipitation', tip: 'PRISM 30-year average yearly precipitation in inches (1981–2010), through NM EMNRD. Hover or click for the figure at a point; a click also gives the average low, mean and high temperature there'},
-  {g: 'Climate (PRISM)', k: 'prismtemp', t: 'Average temperature', tip: 'PRISM 30-year average temperature in °F (1981–2010), through NM EMNRD. Hover or click for the figure at a point; a click also gives the average low and high, and the yearly precipitation'},
+  {g: 'Climate (PRISM)', k: 'prismppt', t: 'Average yearly precipitation (1991–2020)', tip: 'PRISM 30-year average yearly precipitation in inches, the current 1991–2020 normals, through Portland State for the USDA-NRCS. Hover or click for the figure at a point; a click also gives the average low, mean and high temperature there'},
+  {g: 'Climate (PRISM)', k: 'prismtemp', t: 'Average temperature (1981–2010)', tip: 'PRISM 30-year average temperature in °F, through NM EMNRD. Still the 1981–2010 normals: every 1991–2020 temperature service that can be reached is tiles-only and cannot answer a click. Hover or click for the figure at a point'},
   {g: 'Land and boundaries', k: 'publands', t: 'Public lands', tip: 'Who manages the surface: BLM, Forest Service, Park Service, tribal land through the Bureau of Indian Affairs, state and the rest, from the BLM national Surface Management Agency layer. Hover for the manager under the pointer, click for more'},
   {g: 'Land and boundaries', k: 'colonias', t: 'Colonias (HUD)', tip: 'HUD colonia boundaries (through NMED); colonias qualify for set-aside infrastructure funding'},
   {g: 'Land and boundaries', k: 'basins', t: 'OSE declared groundwater basins', tip: 'The groundwater basins the State Engineer has declared, where new wells need an OSE permit'},
@@ -1008,8 +1018,8 @@ const RASTER_DEF = {
   // BLM serves these already drawn, so they are plain tiles: no scale window to work around
   publands: () => L.tileLayer(SMA_URL + '/tile/{z}/{y}/{x}', {pane: 'rastPane', opacity: .45, maxZoom: 19,
     attribution: 'BLM Surface Management Agency'}),
-  prismppt: () => new ArcTiles(PRISM_MAP_URL + '/export', {layers: 'show:1'}, {pane: 'rastPane', opacity: .5, maxZoom: 19,
-    attribution: 'PRISM Climate Group, Oregon State University, through NM EMNRD'}),
+  prismppt: () => new ArcTiles(PRISM_PPT_URL + '/exportImage', {renderingRule: PRISM_PPT_RULE}, {pane: 'rastPane', opacity: .5, maxZoom: 19,
+    attribution: 'PRISM Climate Group, Oregon State University, through Portland State for USDA-NRCS'}),
   prismtemp: () => new ArcTiles(PRISM_MAP_URL + '/export', {layers: 'show:3'}, {pane: 'rastPane', opacity: .5, maxZoom: 19,
     attribution: 'PRISM Climate Group, Oregon State University, through NM EMNRD'})
 };
@@ -1034,11 +1044,11 @@ function renderRasters(){
   const fk = $('lg-flood-key');
   if(fk) fk.innerHTML = !S.f.lay.flood ? '' : FLD_KEY.map(([c, en, es]) => `<div class="lg-keyrow"><span class="lg-chip" style="background:${c}"></span><span>${esc(tx(en, es))}</span></div>`).join('');
   const pk = $('lg-ppt-key');
-  if(pk) pk.textContent = !S.f.lay.prismppt ? '' : tx('About 6 in a year at the driest to about 50 in the wettest mountains. 1981–2010 average.',
-    'Unas 6 pulgadas al año en lo más seco y unas 50 en las montañas más húmedas. Promedio 1981–2010.');
+  if(pk) pk.textContent = !S.f.lay.prismppt ? '' : tx('Pale is dry, deep blue is wet, stretched over about 6 to 40 inches a year. 1991–2020 normals.',
+    'Lo pálido es seco, el azul profundo es húmedo, extendido sobre unas 6 a 40 pulgadas al año. Normales 1991–2020.');
   const tk = $('lg-tmp-key');
-  if(tk) tk.textContent = !S.f.lay.prismtemp ? '' : tx('About 29 °F a year at the coldest to about 65 °F at the hottest. 1981–2010 average.',
-    'De unos 29 °F al año en lo más frío a unos 65 °F en lo más cálido. Promedio 1981–2010.');
+  if(tk) tk.textContent = !S.f.lay.prismtemp ? '' : tx('About 29 °F a year at the coldest to about 65 °F at the hottest. 1981–2010 normals.',
+    'De unos 29 °F al año en lo más frío a unos 65 °F en lo más cálido. Normales 1981–2010.');
   const sk = $('lg-sma-key');
   if(sk) sk.innerHTML = !S.f.lay.publands ? '' : SMA_KEY.filter(x => x[3])
     .map(([, en, es, c]) => `<div class="lg-keyrow"><span class="lg-chip" style="background:rgb(${c.join(',')})"></span><span>${esc(tx(en, es))}</span></div>`).join('') +
@@ -1101,19 +1111,30 @@ function prismSample(lat, lon){
   const key = lat.toFixed(4) + ',' + lon.toFixed(4);
   if(prismPtCache.has(key)) return prismPtCache.get(key);
   const pr = (async () => {
-    const url = PRISM_MAP_URL + '/identify?' + new URLSearchParams({geometry: JSON.stringify({x: lon, y: lat}),
-      geometryType: 'esriGeometryPoint', sr: '4326', layers: 'all:1,2,3,4', tolerance: '2',
+    const num = v => { const t = v == null ? '' : String(v).trim();
+      if(!t || t === 'NoData') return null; const n = Number(t); return isFinite(n) ? n : null; };
+    // precipitation from the 1991-2020 service, temperatures from the 1981-2010 one; neither waits on the other
+    const pptUrl = PRISM_PPT_URL + '/identify?' + new URLSearchParams({
+      geometry: JSON.stringify({x: lon, y: lat, spatialReference: {wkid: 4326}}),
+      geometryType: 'esriGeometryPoint', returnGeometry: 'false', f: 'json'});
+    const tmpUrl = PRISM_MAP_URL + '/identify?' + new URLSearchParams({geometry: JSON.stringify({x: lon, y: lat}),
+      geometryType: 'esriGeometryPoint', sr: '4326', layers: 'all:2,3,4', tolerance: '2',
       mapExtent: [lon - .1, lat - .1, lon + .1, lat + .1].join(','), imageDisplay: '256,256,96',
       returnGeometry: 'false', f: 'json'});
-    const j = await retry1(async () => (await fetchT(url, null, 25000)).json());
-    if(j && j.error) throw new Error(j.error.message || 'error');
-    const out = {};
-    (j.results || []).forEach(r => {
-      const v = (r.attributes || {})['Pixel Value'], n = r.layerId;
-      const num = v == null || String(v).trim() === '' || String(v) === 'NoData' ? null : Number(v);
-      if(num == null || !isFinite(num)) return;
-      out[n === 1 ? 'ppt' : n === 2 ? 'tmin' : n === 3 ? 'tmean' : 'tmax'] = num;
-    });
+    const [pr, tr] = await Promise.allSettled([
+      retry1(async () => (await fetchT(pptUrl, null, 25000)).json()),
+      retry1(async () => (await fetchT(tmpUrl, null, 25000)).json())]);
+    // Each source is reported on its own. If one doesn't answer, say so rather than leaving its line out: a missing line
+    // reads as "no rain here", which is the one thing it must not mean.
+    const out = {pptFailed: false, tempFailed: false};
+    if(pr.status === 'fulfilled' && pr.value && !pr.value.error) out.ppt = num(pr.value.value);
+    else out.pptFailed = true;
+    if(tr.status === 'fulfilled' && tr.value && !tr.value.error){
+      (tr.value.results || []).forEach(r => {
+        const n = num((r.attributes || {})['Pixel Value']);
+        if(n != null) out[r.layerId === 2 ? 'tmin' : r.layerId === 3 ? 'tmean' : 'tmax'] = n;
+      });
+    } else out.tempFailed = true;
     return out;
   })();
   prismPtCache.set(key, pr); pr.catch(() => prismPtCache.delete(key));
@@ -1188,9 +1209,9 @@ async function hazardHover(ll){
   }
   if(S.f.lay.prismppt || S.f.lay.prismtemp){
     try{ const c = await prismSample(ll.lat, ll.lng), bits = [];
-      if(c.ppt != null) bits.push(fmt(c.ppt) + ' ' + tx('in a year', 'pulg al año'));
-      if(c.tmean != null) bits.push(fmt(c.tmean) + ' °F');
-      parts.push(`<b>${tx('PRISM', 'PRISM')}:</b> ` + (bits.length ? bits.join(' · ') : tx('no value here', 'sin valor aquí')));
+      if(S.f.lay.prismppt) bits.push(c.pptFailed ? tx('rain n/a', 'lluvia n/d') : c.ppt == null ? tx('no rain value', 'sin valor de lluvia') : fmt(Math.round(c.ppt * 10) / 10) + ' ' + tx('in a year', 'pulg al año'));
+      if(S.f.lay.prismtemp) bits.push(c.tempFailed ? tx('temp n/a', 'temp n/d') : c.tmean == null ? tx('no temp value', 'sin valor de temp') : fmt(c.tmean) + ' °F');
+      parts.push(`<b>${tx('PRISM', 'PRISM')}:</b> ` + bits.join(' · '));
     }catch(e){ parts.push(`<b>${tx('PRISM', 'PRISM')}:</b> ` + tx('not reachable', 'no disponible')); }
   }
   if(S.f.lay.publands){
@@ -1234,11 +1255,14 @@ async function hazardPopup(ll){
     out.push(`<div class="pop-h">${tx('Climate here (PRISM 30-year average)', 'Clima aquí (promedio de 30 años de PRISM)')}</div>`);
     try{
       const c = await prismSample(ll.lat, ll.lng);
-      if(c.ppt == null && c.tmean == null) out.push(`<div class="pop-row">${tx('No value at this point.', 'Sin valor en este punto.')}</div>`);
-      if(c.ppt != null) out.push(`<div class="pop-row"><b>${tx('Precipitation', 'Precipitación')}:</b> ${fmt(c.ppt)} ${tx('inches a year', 'pulgadas al año')}</div>`);
+      if(c.pptFailed) out.push(`<div class="pop-row"><b>${tx('Precipitation', 'Precipitación')}:</b> ${tx('the 1991–2020 service did not answer', 'el servicio 1991–2020 no respondió')}</div>`);
+      else if(c.ppt == null) out.push(`<div class="pop-row"><b>${tx('Precipitation', 'Precipitación')}:</b> ${tx('no value at this point', 'sin valor en este punto')}</div>`);
+      if(c.tempFailed) out.push(`<div class="pop-row"><b>${tx('Temperature', 'Temperatura')}:</b> ${tx('the 1981–2010 service did not answer', 'el servicio 1981–2010 no respondió')}</div>`);
+      else if(c.tmean == null) out.push(`<div class="pop-row"><b>${tx('Temperature', 'Temperatura')}:</b> ${tx('no value at this point', 'sin valor en este punto')}</div>`);
+      if(c.ppt != null) out.push(`<div class="pop-row"><b>${tx('Precipitation', 'Precipitación')}:</b> ${fmt(Math.round(c.ppt * 10) / 10)} ${tx('inches a year', 'pulgadas al año')} <span class="pop-sub">(1991–2020)</span></div>`);
       if(c.tmean != null) out.push(`<div class="pop-row"><b>${tx('Temperature', 'Temperatura')}:</b> ${fmt(c.tmean)} °F ${tx('average', 'promedio')}` +
-        (c.tmin != null && c.tmax != null ? ` <span class="pop-sub">(${fmt(c.tmin)}–${fmt(c.tmax)} °F)</span>` : '') + '</div>');
-      out.push(`<div class="pop-note">${tx('PRISM Climate Group, Oregon State University, 1981–2010 normals, through NM EMNRD. The precipitation chart on a system\'s page uses PRISM too, as a yearly series back to 1895.', 'PRISM Climate Group, Universidad Estatal de Oregón, normales 1981–2010, a través de NM EMNRD. La gráfica de precipitación en la página de un sistema también usa PRISM, como serie anual desde 1895.')}</div>`);
+        (c.tmin != null && c.tmax != null ? ` ${fmt(c.tmin)}–${fmt(c.tmax)} °F` : '') + ` <span class="pop-sub">(1981–2010)</span></div>`);
+      out.push(`<div class="pop-note">${tx('PRISM Climate Group, Oregon State University. Precipitation is the current 1991–2020 normals through Portland State for the USDA-NRCS; temperature is still 1981–2010 through NM EMNRD. The precipitation chart on a system\'s page uses PRISM too, as a yearly series back to 1895.', 'PRISM Climate Group, Universidad Estatal de Oregón. La precipitación son las normales actuales 1991–2020 a través de Portland State para el USDA-NRCS; la temperatura sigue siendo 1981–2010 a través de NM EMNRD. La gráfica de precipitación en la página de un sistema también usa PRISM, como serie anual desde 1895.')}</div>`);
     }catch(e){ out.push(`<div class="pop-row">${tx('The PRISM service did not answer.', 'El servicio de PRISM no respondió.')}</div>`); }
   }
   if(S.f.lay.publands){

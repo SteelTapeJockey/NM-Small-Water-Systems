@@ -34,11 +34,12 @@
   // legend groups and the flood and wildfire hazard layers
   'Wildfire': 'Incendios forestales', 'Flood (FEMA)': 'Inundación (FEMA)', 'Land and boundaries': 'Terrenos y límites',
   'Climate (PRISM)': 'Clima (PRISM)',
-  'Average yearly precipitation': 'Precipitación promedio anual', 'Average temperature': 'Temperatura promedio',
-  'PRISM 30-year average yearly precipitation in inches (1981–2010), through NM EMNRD. Hover or click for the figure at a point; a click also gives the average low, mean and high temperature there':
-    'Precipitación promedio anual de 30 años de PRISM en pulgadas (1981–2010), a través de NM EMNRD. Pase el puntero o haga clic para ver la cifra en un punto; un clic también da la temperatura mínima, media y máxima promedio ahí',
-  'PRISM 30-year average temperature in °F (1981–2010), through NM EMNRD. Hover or click for the figure at a point; a click also gives the average low and high, and the yearly precipitation':
-    'Temperatura promedio de 30 años de PRISM en °F (1981–2010), a través de NM EMNRD. Pase el puntero o haga clic para ver la cifra en un punto; un clic también da la mínima y máxima promedio, y la precipitación anual',
+  'Average yearly precipitation (1991–2020)': 'Precipitación promedio anual (1991–2020)',
+  'Average temperature (1981–2010)': 'Temperatura promedio (1981–2010)',
+  'PRISM 30-year average yearly precipitation in inches, the current 1991–2020 normals, through Portland State for the USDA-NRCS. Hover or click for the figure at a point; a click also gives the average low, mean and high temperature there':
+    'Precipitación promedio anual de 30 años de PRISM en pulgadas, las normales actuales 1991–2020, a través de Portland State para el USDA-NRCS. Pase el puntero o haga clic para ver la cifra en un punto; un clic también da la temperatura mínima, media y máxima promedio ahí',
+  'PRISM 30-year average temperature in °F, through NM EMNRD. Still the 1981–2010 normals: every 1991–2020 temperature service that can be reached is tiles-only and cannot answer a click. Hover or click for the figure at a point':
+    'Temperatura promedio de 30 años de PRISM en °F, a través de NM EMNRD. Siguen siendo las normales 1981–2010: todo servicio de temperatura 1991–2020 al que se puede llegar es solo de mosaicos y no puede responder a un clic. Pase el puntero o haga clic para ver la cifra en un punto',
   'Public lands': 'Terrenos públicos', 'County boundaries': 'Límites de condados',
   'Terrain': 'Relieve', 'Topographic (shades public land)': 'Topográfico (sombrea terrenos públicos)',
   'Who manages the surface: BLM, Forest Service, Park Service, tribal land through the Bureau of Indian Affairs, state and the rest, from the BLM national Surface Management Agency layer. Hover for the manager under the pointer, click for more':
