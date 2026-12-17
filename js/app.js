@@ -587,7 +587,12 @@ const WBD = 'https://hydrowfs.nationalmap.gov/arcgis/rest/services/wbd/MapServer
 // Hazard layers read live from the agencies that publish them: FEMA flood zones and the Forest Service's wildfire hazard.
 const NFHL_URL = 'https://hazards.fema.gov/arcgis/rest/services/public/NFHL/MapServer';
 const WHP_URL = 'https://imagery.geoplatform.gov/iipp/rest/services/Fire_Aviation/USFS_EDW_RMRS_WRC_WildfireHazardPotential/ImageServer';
-const NFHL_ZOOM = 14;   // FEMA draws the flood zones only at 1:36,112 or closer, which is this zoom
+// FEMA publishes each layer with a scale window and stops drawing outside it: the flood zones vanish when you zoom out
+// past 1:36,112, and the "where FEMA has mapped" layer vanishes when you zoom IN past 1:72,225. We want both at every zoom,
+// so each tile is asked for at a dpi that puts the scale FEMA computes inside its own window. The data and FEMA's own
+// symbology are unchanged; only the scale it thinks it is drawing at moves. (dynamicLayers is accepted by this service but
+// it still enforces the source layer's range, so that route does not work.)
+const NFHL_SCALE = {zones: {min: 36111.909643, max: 0}, mapped: {min: 0, max: 72225}};
 // The five classes the wildfire service publishes, with the colours it draws them in (read from its own legend). A sampled
 // point is named by matching its colour, so the class is the service's own and not a guess at where its breaks fall.
 const WHP_CLASSES = [['Very Low', 'Muy bajo', [56, 168, 0]], ['Low', 'Bajo', [209, 255, 115]], ['Moderate', 'Moderado', [255, 255, 0]],
@@ -834,7 +839,7 @@ const LAYERS = [   // reference layers in the legend, in groups; state in S.f.la
   {g: 'Drought', k: 'dm', t: 'Drought Monitor this week', tip: 'U.S. Drought Monitor, the current week'},
   {g: 'Wildfire', k: 'fires', t: 'Wildfire perimeters, last five years', tip: 'NIFC fire perimeters in New Mexico for the last five years, and this year\'s current perimeters (through NMED); hover a fire for its name, click it for its details'},
   {g: 'Wildfire', k: 'whp', t: 'Wildfire hazard potential (USFS)', tip: 'Forest Service Wildfire Hazard Potential 2024: how hard a fire here would be to manage, in five classes. Hover for the class under the pointer, click for the class and what surrounds the point'},
-  {g: 'Flood (FEMA)', k: 'flood', t: 'Flood hazard zones', tip: 'FEMA National Flood Hazard Layer flood zones. They draw once you zoom in; hover for the zone, click for the zone, base flood elevation and depth'},
+  {g: 'Flood (FEMA)', k: 'flood', t: 'Flood hazard zones', tip: 'FEMA National Flood Hazard Layer flood zones, shown at every zoom; hover for the zone under the pointer, click for the zone, base flood elevation and depth. Zoomed out, one click covers a lot of ground and catches several zones, and it says how wide'},
   {g: 'Flood (FEMA)', k: 'floodmap', t: 'Where FEMA has mapped flooding', tip: 'Where a FEMA flood study exists at all. Outside it, no flood zone is drawn because none has been mapped, which is not the same as no flood risk'},
   {g: 'Community and boundaries', k: 'colonias', t: 'Colonias (HUD)', tip: 'HUD colonia boundaries (through NMED); colonias qualify for set-aside infrastructure funding'},
   {g: 'Community and boundaries', k: 'basins', t: 'OSE declared groundwater basins', tip: 'The groundwater basins the State Engineer has declared, where new wells need an OSE permit'},
@@ -938,21 +943,30 @@ async function geo(url){
 // ---- Hazard layers drawn as tiles by the agency that publishes them (FEMA flood, USFS wildfire hazard) -------------------
 // Each tile asks the service for that tile's own box, so nothing has to be downloaded for the whole state.
 const ArcTiles = L.TileLayer.extend({
-  initialize(url, extra, opts){ L.TileLayer.prototype.initialize.call(this, '', opts); this._svc = url; this._extra = extra || {}; },
+  initialize(url, extra, opts){ L.TileLayer.prototype.initialize.call(this, '', opts); this._svc = url; this._extra = extra || {}; this._win = (opts || {}).scaleWindow || null; },
   getTileUrl(coords){
     const b = this._tileCoordsToBounds(coords), P = L.CRS.EPSG3857,
       sw = P.project(b.getSouthWest()), ne = P.project(b.getNorthEast()), sz = this.getTileSize();
-    return this._svc + '?' + new URLSearchParams(Object.assign({bbox: [sw.x, sw.y, ne.x, ne.y].join(','), bboxSR: '3857',
-      imageSR: '3857', size: sz.x + ',' + sz.y, format: 'png32', transparent: 'true', f: 'image'}, this._extra));
+    const q = Object.assign({bbox: [sw.x, sw.y, ne.x, ne.y].join(','), bboxSR: '3857',
+      imageSR: '3857', size: sz.x + ',' + sz.y, format: 'png32', transparent: 'true', f: 'image'}, this._extra);
+    const w = this._win;
+    if(w){   // the scale the service would compute for this tile at the usual 96 dpi, then the dpi that lands it in range
+      const s96 = (ne.x - sw.x) * 96 / (sz.x * 0.0254);
+      let dpi = 96;
+      if(w.min && s96 > w.min) dpi = 96 * (w.min * 0.9) / s96;        // zoomed out past its limit
+      else if(w.max && s96 < w.max) dpi = 96 * (w.max * 1.1) / s96;   // zoomed in past its limit
+      q.dpi = dpi.toFixed(4);
+    }
+    return this._svc + '?' + new URLSearchParams(q);
   }
 });
 const RASTER_DEF = {
   whp: () => new ArcTiles(WHP_URL + '/exportImage', {}, {pane: 'rastPane', opacity: .55, maxZoom: 19,
     attribution: 'USDA Forest Service — Wildfire Risk to Communities'}),
-  flood: () => new ArcTiles(NFHL_URL + '/export', {layers: 'show:28', dpi: '96'}, {pane: 'rastPane', opacity: .85, maxZoom: 19,
-    attribution: 'FEMA National Flood Hazard Layer'}),
-  floodmap: () => new ArcTiles(NFHL_URL + '/export', {layers: 'show:0', dpi: '96'}, {pane: 'rastPane', opacity: .5, maxZoom: 19,
-    attribution: 'FEMA National Flood Hazard Layer'})
+  flood: () => new ArcTiles(NFHL_URL + '/export', {layers: 'show:28'}, {pane: 'rastPane', opacity: .85, maxZoom: 19,
+    scaleWindow: NFHL_SCALE.zones, attribution: 'FEMA National Flood Hazard Layer'}),
+  floodmap: () => new ArcTiles(NFHL_URL + '/export', {layers: 'show:0'}, {pane: 'rastPane', opacity: .5, maxZoom: 19,
+    scaleWindow: NFHL_SCALE.mapped, attribution: 'FEMA National Flood Hazard Layer'})
 };
 const layNote = (k, txt) => { const el = $('lay-n-' + k); if(el) el.textContent = txt ? ' ' + txt : ''; };
 // switch the tile layers on and off without rebuilding them, so they don't flicker on every filter change
@@ -963,10 +977,8 @@ function renderRasters(){
     if(want && !S.rast[k]){ S.rast[k] = RASTER_DEF[k]().addTo(S.map); }
     else if(!want && S.rast[k]){ S.map.removeLayer(S.rast[k]); delete S.rast[k]; }
   });
-  const z = S.map.getZoom();
-  if(S.f.lay.flood) layNote('flood', z < NFHL_ZOOM ? tx('(zoom in to draw)', '(acerque para dibujar)') : '(' + tx('drawn', 'dibujado') + ')');
-  else layNote('flood');
-  layNote('floodmap', S.f.lay.floodmap ? '' : '');
+  layNote('flood');
+  layNote('floodmap');
   layNote('whp', S.f.lay.whp ? '(2024)' : '');
   const fk = $('lg-flood-key');
   if(fk) fk.innerHTML = !S.f.lay.flood ? '' : FLD_KEY.map(([c, en, es]) => `<div class="lg-keyrow"><span class="lg-chip" style="background:${c}"></span><span>${esc(tx(en, es))}</span></div>`).join('');
@@ -978,6 +990,18 @@ function renderRasters(){
 // One small image from the wildfire service, read back as pixels: the class at the point and the classes around it.
 // Developed land, open water and farmland carry no rating at all, so a point can be blank while the ground around it is rated
 // high; that is why a click reports the surroundings and not only the point.
+// A browser allows only a handful of connections to one host at a time, and a hazard layer can have thirty tiles in flight,
+// so a reading asked for just then can be dropped. That would leave a blank which could be read as "no hazard here", so it
+// is retried, waiting longer each time for the tiles to finish rather than racing them.
+async function retry1(fn, waits = [900, 2200, 4000]){
+  for(let i = 0; ; i++){
+    try{ return await fn(); }
+    catch(e){
+      if(i >= waits.length) throw e;
+      await new Promise(r => setTimeout(r, waits[i]));
+    }
+  }
+}
 const whpCache = new Map();
 function whpSample(lat, lon, n){
   const key = n + ':' + lat.toFixed(4) + ',' + lon.toFixed(4);
@@ -986,7 +1010,7 @@ function whpSample(lat, lon, n){
     const P = L.CRS.EPSG3857, c = P.project(L.latLng(lat, lon)), h = n * 30 / 2,
       url = WHP_URL + '/exportImage?' + new URLSearchParams({bbox: [c.x - h, c.y - h, c.x + h, c.y + h].join(','),
         bboxSR: '3857', imageSR: '3857', size: n + ',' + n, format: 'png32', transparent: 'true', f: 'image'});
-    const bmp = await createImageBitmap(await (await fetchT(url, null, 20000)).blob());
+    const bmp = await createImageBitmap(await retry1(async () => (await fetchT(url, null, 20000)).blob()));
     const cv = document.createElement('canvas'); cv.width = cv.height = n;
     const cx = cv.getContext('2d', {willReadFrequently: true}); cx.drawImage(bmp, 0, 0); if(bmp.close) bmp.close();
     const d = cx.getImageData(0, 0, n, n).data, tally = WHP_CLASSES.map(() => 0), mid = n >> 1;
@@ -1006,18 +1030,28 @@ function whpSample(lat, lon, n){
   return pr;
 }
 const whpName = i => i == null ? null : tx(WHP_CLASSES[i][0], WHP_CLASSES[i][1]);
+// FEMA matches within a few screen pixels of the click, so zoomed out one click covers a lot of ground and catches several
+// zones. This is how wide it is, so the answer can say so rather than present one of them as the zone at the point.
+const clickSpanM = lat => 40075016.686 * Math.cos(lat * Math.PI / 180) / (256 * Math.pow(2, S.map.getZoom())) * 4;
+const fmtLen = m => m >= 1000 ? fmt(m / 1000, 1) + ' km' : fmt(Math.round(m)) + ' m';
 // FEMA answers what flood zones cover a point; -9999 and 'Null' are its way of saying a value was not set
 const fldCache = new Map();
+let fldBusy = 0;   // FEMA matches within a few pixels of the click, so zoomed out it tests a lot of ground and can be slow
+const fldKey = (lat, lon) => lat.toFixed(4) + ',' + lon.toFixed(4);   // about 11 m, so a small pointer move reuses the answer
+const fldPending = (lat, lon) => fldCache.has(fldKey(lat, lon));
 function fldSample(lat, lon){
-  const key = lat.toFixed(4) + ',' + lon.toFixed(4);   // about 11 m, so moving the pointer a little reuses the answer
+  const key = fldKey(lat, lon);
   if(fldCache.has(key)) return fldCache.get(key);
   const b = S.map.getBounds(), sz = S.map.getSize();
   const pr = (async () => {
+   fldBusy++;
+   try{
     const url = NFHL_URL + '/identify?' + new URLSearchParams({geometry: JSON.stringify({x: lon, y: lat}),
       geometryType: 'esriGeometryPoint', sr: '4326', layers: 'all:28', tolerance: '2',
       mapExtent: [b.getWest(), b.getSouth(), b.getEast(), b.getNorth()].join(','),
       imageDisplay: sz.x + ',' + sz.y + ',96', returnGeometry: 'false', f: 'json'});
-    const j = await (await fetchT(url, null, 20000)).json();
+    // zoomed right out this has been measured at over 20 s, so the limit is generous; the popup shows it is reading
+    const j = await retry1(async () => (await fetchT(url, null, 45000)).json());
     if(j && j.error) throw new Error(j.error.message || 'error');
     const seen = new Set(), out = [];
     (j.results || []).forEach(r => {
@@ -1029,6 +1063,7 @@ function fldSample(lat, lon){
         datum: val('V_DATUM'), unit: val('LEN_UNIT')});
     });
     return out;
+   } finally { fldBusy--; }
   })();
   fldCache.set(key, pr); pr.catch(() => fldCache.delete(key));
   return pr;
@@ -1046,10 +1081,11 @@ async function hazardHover(ll){
       parts.push(`<b>${tx('Wildfire hazard', 'Peligro de incendio')}:</b> ` + (nm || tx('no rating here', 'sin clasificación aquí')));
     }catch(e){ parts.push(`<b>${tx('Wildfire hazard', 'Peligro de incendio')}:</b> ` + tx('not reachable', 'no disponible')); }
   }
-  if(S.f.lay.flood){
-    if(z < NFHL_ZOOM) parts.push(`<b>${tx('Flood zone', 'Zona de inundación')}:</b> ` + tx('zoom in to read it', 'acerque para leerla'));
-    else try{ const f = await fldSample(ll.lat, ll.lng);
-      parts.push(`<b>${tx('Flood zone', 'Zona de inundación')}:</b> ` + (f.length ? f.map(x => esc(x.zone)).join(', ') : tx('none mapped here', 'ninguna mapeada aquí')));
+  if(S.f.lay.flood && (fldPending(ll.lat, ll.lng) || fldBusy < 2)){
+    try{ const f = await fldSample(ll.lat, ll.lng), span = clickSpanM(ll.lat);
+      const names = f.slice(0, 4).map(x => esc(x.zone)).join(', ') + (f.length > 4 ? ' +' + (f.length - 4) : '');
+      parts.push(`<b>${tx('Flood zone', 'Zona de inundación')}:</b> ` + (f.length ? names : tx('none mapped here', 'ninguna mapeada aquí')) +
+        (f.length && span > 200 ? ` <small>${tx('within', 'dentro de')} ${fmtLen(span)}</small>` : ''));
     }catch(e){ parts.push(`<b>${tx('Flood zone', 'Zona de inundación')}:</b> ` + tx('not reachable', 'no disponible')); }
   }
   if(tok !== hazTok || !parts.length) return;   // the pointer has moved on
@@ -1078,17 +1114,18 @@ async function hazardPopup(ll){
   }
   if(S.f.lay.flood){
     out.push(`<div class="pop-h">${tx('Flood hazard (FEMA)', 'Peligro de inundación (FEMA)')}</div>`);
-    if(S.map.getZoom() < NFHL_ZOOM) out.push(`<div class="pop-row">${tx('Zoom in to read the flood zone here.', 'Acerque para leer la zona de inundación aquí.')}</div>`);
-    else try{
-      const f = await fldSample(ll.lat, ll.lng);
+    try{
+      const f = await fldSample(ll.lat, ll.lng), span = clickSpanM(ll.lat);
       if(!f.length) out.push(`<div class="pop-row">${tx('No flood zone mapped at this point. Where FEMA has not studied an area, that is not the same as low risk.', 'Ninguna zona de inundación mapeada en este punto. Donde FEMA no ha estudiado un área, eso no es lo mismo que riesgo bajo.')}</div>`);
-      f.forEach(x => {
+      else if(span > 200) out.push(`<div class="pop-note">${tx(`At this zoom the click covers about ${fmtLen(span)} of ground, so every zone inside it is listed. Zoom in to read the zone at one point.`, `A este nivel el clic abarca unos ${fmtLen(span)} de terreno, así que se listan todas las zonas dentro de él. Acerque para leer la zona en un solo punto.`)}</div>`);
+      f.slice(0, 8).forEach(x => {
         out.push(`<div class="pop-row"><b>${tx('Zone', 'Zona')} ${esc(x.zone)}</b>${x.sfha ? ' · ' + tx('Special Flood Hazard Area', 'Área Especial de Peligro de Inundación') : ''}</div>`);
         if(x.sub) out.push(`<div class="pop-sub">${esc(x.sub)}</div>`);
         if(x.bfe) out.push(`<div class="pop-row">${tx('Base flood elevation', 'Elevación base de inundación')}: ${esc(x.bfe)}${x.unit ? ' ' + esc(x.unit.toLowerCase()) : ''}${x.datum ? ' ' + esc(x.datum) : ''}</div>`);
         if(x.depth) out.push(`<div class="pop-row">${tx('Depth', 'Profundidad')}: ${esc(x.depth)}${x.unit ? ' ' + esc(x.unit.toLowerCase()) : ''}</div>`);
         const t = fldZoneTxt(x.zone); if(t) out.push(`<div class="pop-note">${esc(t)}</div>`);
       });
+      if(f.length > 8) out.push(`<div class="pop-note">${tx(`and ${f.length - 8} more inside the click.`, `y ${f.length - 8} más dentro del clic.`)}</div>`);
     }catch(e){ out.push(`<div class="pop-row">${tx('The FEMA service did not answer.', 'El servicio de FEMA no respondió.')}</div>`); }
   }
   if(pop.isOpen()) pop.setContent(out.join('') || `<div class="pop-row">${tx('Nothing to read here.', 'Nada que leer aquí.')}</div>`);

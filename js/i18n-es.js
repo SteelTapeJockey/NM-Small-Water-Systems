@@ -37,8 +37,8 @@
   'Flood hazard zones': 'Zonas de peligro de inundación', 'Where FEMA has mapped flooding': 'Dónde FEMA ha mapeado inundaciones',
   'Forest Service Wildfire Hazard Potential 2024: how hard a fire here would be to manage, in five classes. Hover for the class under the pointer, click for the class and what surrounds the point':
     'Potencial de Peligro de Incendio 2024 del Servicio Forestal: qué tan difícil sería manejar un incendio aquí, en cinco clases. Pase el puntero para ver la clase debajo, haga clic para ver la clase y lo que rodea al punto',
-  'FEMA National Flood Hazard Layer flood zones. They draw once you zoom in; hover for the zone, click for the zone, base flood elevation and depth':
-    'Zonas de inundación de la Capa Nacional de Peligro de Inundación de FEMA. Se dibujan al acercar; pase el puntero para ver la zona, haga clic para ver la zona, la elevación base de inundación y la profundidad',
+  'FEMA National Flood Hazard Layer flood zones, shown at every zoom; hover for the zone under the pointer, click for the zone, base flood elevation and depth. Zoomed out, one click covers a lot of ground and catches several zones, and it says how wide':
+    'Zonas de inundación de la Capa Nacional de Peligro de Inundación de FEMA, mostradas en cualquier nivel de acercamiento; pase el puntero para ver la zona debajo, haga clic para ver la zona, la elevación base de inundación y la profundidad. Alejado, un clic abarca mucho terreno y capta varias zonas, y lo indica',
   'Where a FEMA flood study exists at all. Outside it, no flood zone is drawn because none has been mapped, which is not the same as no flood risk':
     'Dónde existe un estudio de inundación de FEMA. Fuera de esa área no se dibuja ninguna zona porque no se ha mapeado, lo cual no es lo mismo que no haber riesgo de inundación',
   'Water level now': 'Nivel del agua ahora', 'Level now': 'Nivel ahora', 'Your choices': 'Sus decisiones', 'Your choices:': 'Sus decisiones:', 'Save as file': 'Guardar como archivo', 'Load a file': 'Cargar un archivo',
