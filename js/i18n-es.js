@@ -35,6 +35,11 @@
   'Wildfire': 'Incendios forestales', 'Flood (FEMA)': 'Inundación (FEMA)', 'Land and boundaries': 'Terrenos y límites',
   // the System support tab
   'System support': 'Apoyo al sistema',
+  'A Thornburg Foundation tool': 'Una herramienta de la Fundación Thornburg',
+  "Built with support from the Thornburg Foundation's Water initiative": 'Construida con el apoyo de la iniciativa de Agua de la Fundación Thornburg',
+  'Regionalization efforts (RCAC)': 'Esfuerzos de regionalización (RCAC)',
+  'The regionalization efforts RCAC maps in New Mexico: systems joining up to share an operator, a source, billing or a board. Hover for the effort, click for the system RCAC ties it to':
+    'Los esfuerzos de regionalización que RCAC mapea en Nuevo México: sistemas que se unen para compartir un operador, una fuente, la facturación o una junta. Pase el puntero para ver el esfuerzo, haga clic para ver el sistema al que RCAC lo vincula',
   "Next steps in WaterTAP's terms, where to get help, RCAC in New Mexico and NM Rural Water Association programs":
     'Próximos pasos en los términos de WaterTAP, dónde pedir ayuda, RCAC en Nuevo México y los programas de la Asociación de Agua Rural de Nuevo México',
   'Climate (PRISM)': 'Clima (PRISM)',

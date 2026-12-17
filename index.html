@@ -18,13 +18,14 @@
 <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.css">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link href="https://fonts.googleapis.com/css2?family=Spectral:ital,wght@0,400;0,500;0,600;0,700;1,400&family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600&display=swap" rel="stylesheet">
-<link rel="stylesheet" href="css/style.css?v=2026-12-16a">
+<link rel="stylesheet" href="css/style.css?v=2026-12-17d">
 </head>
 <body>
 
 <header id="topbar">
   <div id="brand">
     <h1 class="mark">Small Water Systems Drought Tool</h1>
+    <a class="brandline" href="https://www.thornburgfoundation.org/" target="_blank" rel="noopener" title="Built with support from the Thornburg Foundation's Water initiative">A Thornburg Foundation tool</a>
     <span class="sub">NM public water systems · small community focus · monitoring · pumping · drought triggers</span>
   </div>
   <div class="viewsw" id="view-switch" role="group" aria-label="Layout">
@@ -186,7 +187,7 @@
 <p>Built for <i>Enhancing drought resilience of small community drinking water systems in New Mexico</i> (NMBGMR, 2026–27): which small and very small community systems have water-level monitoring, how much they pump, and how their water levels compare with normal, with drought triggers set per system and a summary to print for hazard-mitigation plans.</p>
 <div class="h-start"><h3>Start here <button type="button" class="linkbtn" id="wel-open" data-no-i18n>Show the welcome card</button></h3><ol><li><b>Choose where and which:</b> the left panel. <b>Area Filter</b> picks counties, watersheds, or an area you draw or upload; <b>Data Filters</b> narrows by name, size, monitoring, drought and pumping.</li><li><b>Pick a system</b> in the <b>Systems</b> list or on the map.</li><li><b>Read it</b> in its tabs: <b>Overview</b> (wells and the headline figures), <b>Water levels</b> (status and triggers), <b>Drought</b>, <b>Pumping</b> and <b>System support</b> (next steps and where to get help). <b>Summary</b> covers every system listed.</li><li><b>Print or share:</b> <b>Board summary</b> on the Overview tab prints one page; <b>Copy link</b> shares the view.</li></ol></div>
 <div class="h-tools"><label class="h-search"><span class="sr-only">Search the Help</span><input type="search" id="help-search" placeholder="Type a word: trigger, pumping, drought…" aria-label="Search the Help"></label><p class="h-nores" id="help-nores" hidden>Nothing in the Help matches.</p></div>
-<nav class="h-toc" aria-label="Contents"><b>Contents:</b> <a href="#h-choose" data-hsec="h-choose">Choosing systems and reading one</a> <a href="#h-status" data-hsec="h-status">Status and triggers</a> <a href="#h-views" data-hsec="h-views">Views, panels, map and charts</a> <a href="#h-terms" data-hsec="h-terms">Terms used</a> <a href="#h-data" data-hsec="h-data">Data</a> <a href="#h-pump" data-hsec="h-pump">Pumping data checks</a> <a href="#h-precip" data-hsec="h-precip">Precipitation and the drought indicator</a> <a href="#h-summary" data-hsec="h-summary">Summary</a> <a href="#h-share" data-hsec="h-share">Sharing, resetting and Spanish</a> <a href="#h-update" data-hsec="h-update">Updating</a></nav>
+<nav class="h-toc" aria-label="Contents"><b>Contents:</b> <a href="#h-choose" data-hsec="h-choose">Choosing systems and reading one</a> <a href="#h-status" data-hsec="h-status">Status and triggers</a> <a href="#h-views" data-hsec="h-views">Views, panels, map and charts</a> <a href="#h-terms" data-hsec="h-terms">Terms used</a> <a href="#h-data" data-hsec="h-data">Data</a> <a href="#h-pump" data-hsec="h-pump">Pumping data checks</a> <a href="#h-precip" data-hsec="h-precip">Precipitation and the drought indicator</a> <a href="#h-summary" data-hsec="h-summary">Summary</a> <a href="#h-share" data-hsec="h-share">Sharing, resetting and Spanish</a> <a href="#h-thornburg" data-hsec="h-thornburg">The Thornburg Foundation</a> <a href="#h-update" data-hsec="h-update">Updating</a></nav>
 <details class="hsec" id="h-choose" open><summary><h3>Choosing systems and reading one</h3></summary>
 <ul>
   <li><b>Choosing and viewing:</b> the left panel chooses the systems. <b>Area Filter</b> limits them by place: any number of counties and HUC-10 watersheds (by where the supply wells are), areas you draw on the map and boundary files you upload, together; a system in any of them is listed. <b>Data Filters</b> limits them by name and by what they are: network, mutual domestic, size, type, NMED office, pumping data, monitoring, this week's drought and the water level now. The right panel shows the data: <b>Systems</b> is the list of the systems chosen; <b>Summary</b> sums them up and compares periods; <b>Overview</b>, <b>Water levels</b>, <b>Precipitation</b>, <b>Pumping</b> and <b>System support</b> show the selected system.</li>
@@ -289,6 +290,15 @@
           </ul></li>
 </ul>
 </details>
+<details class="hsec" id="h-thornburg"><summary><h3>The Thornburg Foundation</h3></summary>
+  <div class="hbody">
+    <p>This tool was built with the support of the <a href="https://www.thornburgfoundation.org/initiatives/water" target="_blank" rel="noopener">Thornburg Foundation's Water initiative</a>. The foundation is a family foundation in Santa Fe, founded in 1999 by Garrett Thornburg. It works by funding New Mexico organisations over many years rather than one project at a time, and it does not take unsolicited proposals. It reports around $67 million granted to more than 380 New Mexico organisations across 33 counties, across Land, Water, K-12 Education, Housing, Pursuing Public Funds and Community Funding.</p>
+    <p><b>The Water initiative</b> aims at a New Mexico where water is secure: clean and reliable water for everyone, healthy rivers and aquifers, and allocation decided in an informed and fair way. It names five problems in the way &mdash; a water code written in the early 1900s that does not account for a changing climate; a public that cannot easily see how water availability relates to the strain on supplies; agencies, funding and infrastructure that are fragmented; under-resourced communities with less capacity and less political power; and gaps in the basic data decisions need.</p>
+    <p>It works on four strategies: improve water governance (policy, law, rules, planning and science); build resilience in the most populous and most vulnerable basins, where water is already over-allocated; grow capacity and alignment, especially in communities that have been left out; and ground decisions in science by funding research, data and tools.</p>
+    <p><b>Why that matters to this page.</b> Two of those strands run directly underneath it. The foundation's water work has helped secure state investment in aquifer mapping and monitoring, which is what produces water-level records in the first place; and in carrying out New Mexico's Water Data Act, which is why this tool can read water levels live from one state API instead of a pile of separate files. Its wider water work includes over $300 million in state investment, more than $200 million of it for drinking water and wastewater infrastructure, and it supports the Groundwater Alliance, which published New Mexico's first statewide groundwater assessment in January 2026.</p>
+    <p><b>Thornburg Monitoring</b> in Area Filter is the project's own set of monitored systems, listed by PWS ID in <code>data/thornburg-network.js</code>. The <b>System support</b> tab carries a short version of this note.</p>
+  </div>
+</details>
 <details class="hsec" id="h-update"><summary><h3>Updating</h3></summary>
 <p>Only after an OSE meter harvest: <code>python tools/pumping_qc.py</code> refreshes the pumping and its checks in <code>data/water-systems.js</code>; <code>python tools/build_water_systems.py</code> rebuilds everything (systems, matches, wells, areas, pumping and the yearly water levels for the Summary) and stops without writing if a source fails. <code>python tools/fill_wl_depths.py</code> looks again for the depths of wells that have none (it runs with the full rebuild too). <code>python tools/build_levels.py</code> rebuilds the yearly water levels alone, whenever convenient: it adds the latest readings, but nothing breaks if it waits. Everything else (readings, precipitation, this week's Drought Monitor) is fetched live. See README.</p>
 </details>
@@ -300,15 +310,15 @@
 <script src="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.js"></script>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/Chart.js/4.5.1/chart.umd.min.js"></script>
 <script src="data/water-systems.js?v=2026121103"></script>
-<script src="data/thornburg-network.js?v=2026-11-23b"></script>
+<script src="data/thornburg-network.js?v=2026-12-17a"></script>
 <script src="data/project-decisions.js?v=2026-11-23"></script>
 <script src="data/unit-families.js?v=2026-11-30"></script>
 <!-- Drought Monitor history: data/usdm.js is refreshed every Friday by .github/workflows/drought.yml (tools/build_drought.py) -->
 <script src="https://cdnjs.cloudflare.com/ajax/libs/pako/2.1.0/pako.min.js"></script>
 <script src="data/usdm.js?v=202612120954"></script>
-<script src="js/i18n-es.js?v=2026-12-17c"></script>
-<script src="js/i18n-es-help.js?v=2026-12-17c"></script>
+<script src="js/i18n-es.js?v=2026-12-17d"></script>
+<script src="js/i18n-es-help.js?v=2026-12-17d"></script>
 <script src="js/nm-water-methods.js?v=1.0.0"></script>
-<script src="js/app.js?v=2026-12-17c"></script>
+<script src="js/app.js?v=2026-12-17d"></script>
 </body>
 </html>

@@ -11,5 +11,11 @@
 (window.SWS_DATA = window.SWS_DATA || {})["thornburg"] = {
   name: "Thornburg Monitoring",
   systems: [
+    {pws: "NM3565423", note: "Sierra Los Pinos HOA, Jemez Springs (Sandoval)"},
+    {pws: "NM3574229", note: "Cerro Regional MDWCA/SWA, Cerro (Taos)"},
+    {pws: "NM3574125", note: "Pendaries MDWCA, Rociada (San Miguel)"},
+    {pws: "NM3522209", note: "Santa Clara Water System, Central (Grant)"},
+    {pws: "NM3533814", note: "Sun Valley Water and Sanitation District, Alto (Lincoln)"},
+    {pws: "NM3501529", note: "West Rim MDWUA, Taos (Taos)"}
   ]
 };

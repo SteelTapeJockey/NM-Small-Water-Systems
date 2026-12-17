@@ -881,6 +881,7 @@ const LAYERS = [   // reference layers in the legend, in groups; state in S.f.la
   {g: 'Flood (FEMA)', k: 'floodmap', t: 'Where FEMA has mapped flooding', tip: 'Where a FEMA flood study exists at all. Outside it, no flood zone is drawn because none has been mapped, which is not the same as no flood risk'},
   {g: 'Climate (PRISM)', k: 'prismppt', t: 'Average yearly precipitation (1991–2020)', tip: 'PRISM 30-year average yearly precipitation in inches, the current 1991–2020 normals, through Portland State for the USDA-NRCS. Hover or click for the figure at a point; a click also gives the average low, mean and high temperature there'},
   {g: 'Climate (PRISM)', k: 'prismtemp', t: 'Average temperature (1981–2010)', tip: 'PRISM 30-year average temperature in °F, through NM EMNRD. Still the 1981–2010 normals: every 1991–2020 temperature service that can be reached is tiles-only and cannot answer a click. Hover or click for the figure at a point'},
+  {g: 'Land and boundaries', k: 'regional', t: 'Regionalization efforts (RCAC)', tip: 'The regionalization efforts RCAC maps in New Mexico: systems joining up to share an operator, a source, billing or a board. Hover for the effort, click for the system RCAC ties it to'},
   {g: 'Land and boundaries', k: 'publands', t: 'Public lands', tip: 'Who manages the surface: BLM, Forest Service, Park Service, tribal land through the Bureau of Indian Affairs, state and the rest, from the BLM national Surface Management Agency layer. Hover for the manager under the pointer, click for more'},
   {g: 'Land and boundaries', k: 'colonias', t: 'Colonias (HUD)', tip: 'HUD colonia boundaries (through NMED); colonias qualify for set-aside infrastructure funding'},
   {g: 'Land and boundaries', k: 'basins', t: 'OSE declared groundwater basins', tip: 'The groundwater basins the State Engineer has declared, where new wells need an OSE permit'},
@@ -1334,6 +1335,18 @@ async function renderLayers(){
         (p.WATER ? `<div class="pop-row">${tx('Water service', 'Servicio de agua')}: ${esc(p.WATER)}</div>` : '') +
         (p.SEWER ? `<div class="pop-row">${tx('Sewer service', 'Servicio de drenaje')}: ${esc(p.SEWER)}</div>` : '') +
         `<div class="pop-note">${tx('Colonias qualify for set-aside infrastructure funding (Colonias Infrastructure Fund, USDA, CDBG).', 'Las colonias califican para fondos reservados de infraestructura (Colonias Infrastructure Fund, USDA, CDBG).')}</div>`},
+    // RCAC maps each regionalization effort as its own layer (0-22 today), so the layer asks all of them and merges.
+    // If RCAC adds one it simply won't be drawn until the count here is raised.
+    regional: {urls: Array.from({length: 23}, (_, i) => gq(RCAC_REG + '/' + i, 'Water_Syst,PublicSyst,Sys_Type,CITY')),
+      style: {color: '#0f766e', weight: 1.4, dashArray: '5 3', fillColor: '#14b8a6', fillOpacity: .12},
+      tip: p => `${p.PublicSyst || 'Regionalization'}${p.CITY ? ' · ' + p.CITY : ''}`,
+      pop: p => `<b>${esc(p.PublicSyst || tx('Regionalization effort', 'Esfuerzo de regionalización'))}</b>` +
+        `<div class="pop-sub">${tx('RCAC regionalization effort', 'Esfuerzo de regionalización de RCAC')}${p.CITY ? ' · ' + esc(p.CITY) : ''}</div>` +
+        (p.Water_Syst ? `<div class="pop-row">${tx('Public water system', 'Sistema público de agua')}: <b>${esc(p.Water_Syst)}</b>${(() => {
+          const sys = S.byId && S.byId.get(String(p.Water_Syst).toUpperCase());
+          return sys ? ` · ${esc(sys.name)}` : ' · ' + tx('not in this tool\'s list', 'no está en la lista de esta herramienta'); })()}</div>` : '') +
+        (p.Sys_Type ? `<div class="pop-row">${tx('Type', 'Tipo')}: ${esc(p.Sys_Type)}</div>` : '') +
+        `<div class="pop-note">${tx('Systems joining up to share an operator, a source, billing or a board. RCAC\'s own layer; the PWS ID is as RCAC records it.', 'Sistemas que se unen para compartir un operador, una fuente, la facturación o una junta. Capa propia de RCAC; el ID de PWS es el que RCAC registra.')}</div>`},
     basins: {urls: [gq(OSES + 'DeclaredGroundwaterBasins/FeatureServer/0', 'Basin,basin_desc')], style: {color: '#0e7490', weight: 1.2, fill: false, opacity: .8}, tip: p => (p.basin_desc || p.Basin || '') + ' Basin (OSE declared)',
       pop: p => `<b>${esc(p.basin_desc || p.Basin || tx('Declared basin', 'Cuenca declarada'))}</b><div class="pop-sub">${tx('OSE declared groundwater basin', 'Cuenca de agua subterránea declarada por la OSE')}</div>` +
         `<div class="pop-note">${tx('Inside a declared basin a new well, or a change to an existing one, needs a permit from the State Engineer.', 'Dentro de una cuenca declarada, un pozo nuevo, o un cambio a uno existente, necesita un permiso del Ingeniero Estatal.')}</div>`},
@@ -1893,9 +1906,16 @@ async function renderRcac(sys){
   const parts = [];
   try{
     const idx = await rcacRegions(), hit = idx.by.get(String(sys.id).toUpperCase()) || [];
+    // RCAC's record carries its own name for the system. Where that shares no real word with what NMED calls this PWS ID,
+    // say so rather than letting RCAC's name stand as if it were this system: at least one of its records does disagree.
+    const nmedWords = new Set(String(sys.name || '').toLowerCase().replace(/[^a-z0-9 ]+/g, ' ').split(/\s+/).filter(w => w.length > 3 && !RCAC_STOP.has(w)));
+    const odd = hit.filter(h => { const w = String(h.PublicSyst || '').toLowerCase().replace(/[^a-z0-9 ]+/g, ' ').split(/\s+/)
+      .filter(x => x.length > 3 && !RCAC_STOP.has(x)); return w.length && !w.some(x => nmedWords.has(x)); });
     if(hit.length){
       parts.push(`<div class="find">${tx(`RCAC lists this system in <b>${hit.map(h => esc(h.group)).join('</b>, <b>')}</b>, ${hit.length === 1 ? 'a regionalization effort' : 'regionalization efforts'} it maps in New Mexico. Regionalization is systems joining up to share an operator, a source, billing or a board.`,
         `RCAC incluye este sistema en <b>${hit.map(h => esc(h.group)).join('</b>, <b>')}</b>, ${hit.length === 1 ? 'un esfuerzo de regionalización' : 'esfuerzos de regionalización'} que mapea en Nuevo México. La regionalización es que varios sistemas se unan para compartir un operador, una fuente, la facturación o una junta.`)}</div>`);
+      odd.forEach(h => parts.push(`<p class="hint">${tx(`RCAC's record for that effort names the system <b>${esc(h.PublicSyst)}</b>, which is not what NMED calls ${esc(sys.id)} (<b>${esc(sys.name)}</b>). The PWS ID is RCAC's; check it before relying on the link.`,
+        `El registro de RCAC para ese esfuerzo nombra al sistema <b>${esc(h.PublicSyst)}</b>, que no es como NMED llama a ${esc(sys.id)} (<b>${esc(sys.name)}</b>). El ID de PWS es el de RCAC; verifíquelo antes de confiar en el vínculo.`)}</p>`));
     } else {
       parts.push(`<p class="hint">${tx(`This system is not in RCAC's New Mexico regionalization layers (${idx.groups} efforts mapped). That means only that RCAC has not mapped it, not that joining up is off the table.`,
         `Este sistema no está en las capas de regionalización de Nuevo México de RCAC (${idx.groups} esfuerzos mapeados). Eso solo significa que RCAC no lo ha mapeado, no que unirse quede descartado.`)}</p>`);
@@ -2195,6 +2215,12 @@ function renderDetail(){
     </details>
   </div>`);
   $('pane-support').innerHTML = `
+  <div class="card tb-card"><h3>${tx('Thornburg Foundation', 'Fundación Thornburg')}</h3>
+    <p>${tx('This tool was built with the support of the <a href="https://www.thornburgfoundation.org/initiatives/water" target="_blank" rel="noopener">Thornburg Foundation\'s Water initiative</a>. The foundation is a Santa Fe family foundation, founded in 1999, that funds New Mexico organisations over the long run rather than one project at a time.',
+      'Esta herramienta se construyó con el apoyo de la <a href="https://www.thornburgfoundation.org/initiatives/water" target="_blank" rel="noopener">iniciativa de Agua de la Fundación Thornburg</a>. La fundación es una fundación familiar de Santa Fe, creada en 1999, que financia a organizaciones de Nuevo México a largo plazo y no proyecto por proyecto.')}</p>
+    <p class="hint">${tx('Its water work aims at a state where water is secure and decisions rest on science: better water governance, resilience in the basins under most strain, more capacity in under-resourced communities, and the data to decide with. Two of those strands are under this page — the aquifer mapping and monitoring it has helped fund, and the Water Data Act, which is why the water levels here can be read live from one state API. The <b>Thornburg Monitoring</b> network in Area Filter is its own set of systems.',
+      'Su trabajo en agua apunta a un estado donde el agua sea segura y las decisiones se apoyen en la ciencia: mejor gobernanza del agua, resiliencia en las cuencas bajo mayor presión, más capacidad en comunidades con pocos recursos, y los datos para decidir. Dos de esas líneas están debajo de esta página — el mapeo y monitoreo de acuíferos que ha ayudado a financiar, y la Ley de Datos del Agua, que es la razón por la que los niveles de agua aquí se pueden leer en vivo desde una sola API estatal. La red <b>Monitoreo Thornburg</b> en el Filtro de área es su propio conjunto de sistemas.')}</p>
+  </div>
   <div class="card" id="card-next"><h3>Next steps and where to get help</h3><div id="next-steps"></div>
     <h4 class="ns-help"><label for="ns-notes">${tx('Notes and priorities', 'Notas y prioridades')}</label></h4>
     <textarea id="ns-notes" class="ns-notes" rows="4" placeholder="${tx('Your priorities, decisions and who is doing what. Kept in this browser for this system and printed on the Board summary.', 'Sus prioridades, decisiones y quién hace qué. Se guardan en este navegador para este sistema y se imprimen en el Resumen para la junta.')}">${esc(sysNotes(sys.id))}</textarea>
