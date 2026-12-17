@@ -685,7 +685,6 @@ table.sumt tr.tot td{font-weight:700; color:var(--ink-1); border-top:2px solid v
 }
 
 .ns-notes{width:100%; box-sizing:border-box; font:inherit; font-size:13px; padding:6px 8px; border:1px solid var(--border); border-radius:6px; background:var(--surface-1); color:var(--ink-1); resize:vertical;}
-#topbar button.lang-btn{font-size:12px; font-weight:800; letter-spacing:.02em;}
 
 /* the layout switch: Map, Data, Side by side (computers; phones use the bottom bar) */
 .viewsw{display:flex; flex:0 0 auto; margin-left:16px; border:1px solid var(--border); border-radius:8px; overflow:hidden; background:var(--surface-1);}

@@ -18,7 +18,7 @@
 <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.css">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link href="https://fonts.googleapis.com/css2?family=Spectral:ital,wght@0,400;0,500;0,600;0,700;1,400&family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600&display=swap" rel="stylesheet">
-<link rel="stylesheet" href="css/style.css?v=2026-12-17e">
+<link rel="stylesheet" href="css/style.css?v=2026-12-17f">
 </head>
 <body>
 
@@ -43,7 +43,6 @@
   </div>
   <button class="icon" id="more-toggle" aria-label="More: copy link, reset all" aria-expanded="false" aria-controls="top-acts">⋯</button>
   <button class="icon" id="theme-toggle" title="Switch light / dark" aria-label="Switch light or dark theme"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="8.5"/><path d="M12 3.5a8.5 8.5 0 0 1 0 17z" class="fill"/></svg></button>
-  <button class="icon lang-btn" id="lang-toggle" title="Ver en español" aria-label="Ver en español" lang="es" data-no-i18n>ES</button>
   <button class="icon" id="help-toggle" title="How the dashboard works and where the data comes from" aria-label="Help">?</button>
 </header>
 
@@ -187,7 +186,7 @@
 <p>Built for <i>Enhancing drought resilience of small community drinking water systems in New Mexico</i> (NMBGMR, 2026–27): which small and very small community systems have water-level monitoring, how much they pump, and how their water levels compare with normal, with drought triggers set per system and a summary to print for hazard-mitigation plans.</p>
 <div class="h-start"><h3>Start here <button type="button" class="linkbtn" id="wel-open" data-no-i18n>Show the welcome card</button></h3><ol><li><b>Choose where and which:</b> the left panel. <b>Area Filter</b> picks counties, watersheds, or an area you draw or upload; <b>Data Filters</b> narrows by name, size, monitoring, drought and pumping.</li><li><b>Pick a system</b> in the <b>Systems</b> list or on the map.</li><li><b>Read it</b> in its tabs: <b>Overview</b> (wells and the headline figures), <b>Water levels</b> (status and triggers), <b>Drought</b>, <b>Pumping</b> and <b>System support</b> (next steps and where to get help). <b>Summary</b> covers every system listed.</li><li><b>Print or share:</b> <b>Board summary</b> on the Overview tab prints one page; <b>Copy link</b> shares the view.</li></ol></div>
 <div class="h-tools"><label class="h-search"><span class="sr-only">Search the Help</span><input type="search" id="help-search" placeholder="Type a word: trigger, pumping, drought…" aria-label="Search the Help"></label><p class="h-nores" id="help-nores" hidden>Nothing in the Help matches.</p></div>
-<nav class="h-toc" aria-label="Contents"><b>Contents:</b> <a href="#h-choose" data-hsec="h-choose">Choosing systems and reading one</a> <a href="#h-status" data-hsec="h-status">Status and triggers</a> <a href="#h-views" data-hsec="h-views">Views, panels, map and charts</a> <a href="#h-terms" data-hsec="h-terms">Terms used</a> <a href="#h-data" data-hsec="h-data">Data</a> <a href="#h-pump" data-hsec="h-pump">Pumping data checks</a> <a href="#h-precip" data-hsec="h-precip">Precipitation and the drought indicator</a> <a href="#h-summary" data-hsec="h-summary">Summary</a> <a href="#h-share" data-hsec="h-share">Sharing, resetting and Spanish</a> <a href="#h-thornburg" data-hsec="h-thornburg">The Thornburg Foundation</a> <a href="#h-update" data-hsec="h-update">Updating</a></nav>
+<nav class="h-toc" aria-label="Contents"><b>Contents:</b> <a href="#h-choose" data-hsec="h-choose">Choosing systems and reading one</a> <a href="#h-status" data-hsec="h-status">Status and triggers</a> <a href="#h-views" data-hsec="h-views">Views, panels, map and charts</a> <a href="#h-terms" data-hsec="h-terms">Terms used</a> <a href="#h-data" data-hsec="h-data">Data</a> <a href="#h-pump" data-hsec="h-pump">Pumping data checks</a> <a href="#h-precip" data-hsec="h-precip">Precipitation and the drought indicator</a> <a href="#h-summary" data-hsec="h-summary">Summary</a> <a href="#h-share" data-hsec="h-share">Sharing and resetting</a> <a href="#h-thornburg" data-hsec="h-thornburg">The Thornburg Foundation</a> <a href="#h-update" data-hsec="h-update">Updating</a></nav>
 <details class="hsec" id="h-choose" open><summary><h3>Choosing systems and reading one</h3></summary>
 <ul>
   <li><b>Choosing and viewing:</b> the left panel chooses the systems. <b>Area Filter</b> limits them by place: any number of counties and HUC-10 watersheds (by where the supply wells are), areas you draw on the map and boundary files you upload, together; a system in any of them is listed. <b>Data Filters</b> limits them by name and by what they are: network, mutual domestic, size, type, NMED office, pumping data, monitoring, this week's drought and the water level now. The right panel shows the data: <b>Systems</b> is the list of the systems chosen; <b>Summary</b> sums them up and compares periods; <b>Overview</b>, <b>Water levels</b>, <b>Precipitation</b>, <b>Pumping</b> and <b>System support</b> show the selected system.</li>
@@ -278,10 +277,9 @@
         <li><b>Metered pumping by year:</b> the cleaned totals of the systems listed, stacked by group. <i>Only systems reporting every year</i> keeps the same systems throughout, so systems that start or stop reporting do not change the total.</li>
       </ul>
 </details>
-<details class="hsec" id="h-share"><summary><h3>Sharing, resetting and Spanish</h3></summary>
+<details class="hsec" id="h-share"><summary><h3>Sharing and resetting</h3></summary>
 <p><b>The welcome card</b> (how to use the tool, what a system's page holds, tips) opens each time the tool opens, until you tick <b>Don't show this when the tool opens</b>; that is kept in this browser. <b>Show the welcome card</b> at the top of this Help opens it again, and unticking the box brings it back at start-up.</p>
 <ul>
-  <li><b>Español:</b> the <b>ES</b> button at the top shows the page in Spanish (<b>EN</b> goes back). The next steps, help, board summary and this Help are written in Spanish; the other labels are swapped from a translation table, and system, well and place names stay as recorded.</li>
   <li><b>Copy link</b> copies a link to the selected system along with the area and filters. A drawn or uploaded area is not part of the link. There are three resets, and none of them touches your candidates, matches, intake depths or triggers:
           <ul>
             <li><b>Reset area &amp; filters</b>, at the foot of the left panel, goes back to small community systems in all of New Mexico. <b>Clear these filters</b> keeps the area and the search.</li>
@@ -316,9 +314,7 @@
 <!-- Drought Monitor history: data/usdm.js is refreshed every Friday by .github/workflows/drought.yml (tools/build_drought.py) -->
 <script src="https://cdnjs.cloudflare.com/ajax/libs/pako/2.1.0/pako.min.js"></script>
 <script src="data/usdm.js?v=202612120954"></script>
-<script src="js/i18n-es.js?v=2026-12-17e"></script>
-<script src="js/i18n-es-help.js?v=2026-12-17e"></script>
 <script src="js/nm-water-methods.js?v=1.0.0"></script>
-<script src="js/app.js?v=2026-12-17e"></script>
+<script src="js/app.js?v=2026-12-17g"></script>
 </body>
 </html>
