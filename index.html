@@ -140,6 +140,7 @@
       <button type="button" class="dtab sys" data-pane="levels" role="tab" aria-selected="false">Water levels</button>
       <button type="button" class="dtab sys" data-pane="drought" role="tab" aria-selected="false">Precipitation</button>
       <button type="button" class="dtab sys" data-pane="pumping" role="tab" aria-selected="false">Pumping</button>
+      <button type="button" class="dtab sys" data-pane="support" role="tab" aria-selected="false" title="Next steps in WaterTAP's terms, where to get help, RCAC in New Mexico and NM Rural Water Association programs">System support</button>
       </div>
       <span class="spacer"></span>
       <button type="button" class="dhide" id="panel-hide" title="Hide this panel" aria-label="Hide the data panel">›</button>
@@ -158,6 +159,7 @@
       <div class="dpane sys" data-pane="levels" id="pane-levels" hidden></div>
       <div class="dpane sys" data-pane="drought" id="pane-drought" hidden></div>
       <div class="dpane sys" data-pane="pumping" id="pane-pumping" hidden></div>
+      <div class="dpane sys" data-pane="support" id="pane-support" hidden></div>
     </div>
   </aside>
 </div>
@@ -182,17 +184,19 @@
     <div class="modal-head"><h2 id="help-title">How the tool works</h2><div class="spacer"></div><button class="xbtn" id="help-close" aria-label="Close">✕</button></div>
     <div id="help-body" tabindex="0" aria-labelledby="help-title">
 <p>Built for <i>Enhancing drought resilience of small community drinking water systems in New Mexico</i> (NMBGMR, 2026–27): which small and very small community systems have water-level monitoring, how much they pump, and how their water levels compare with normal, with drought triggers set per system and a summary to print for hazard-mitigation plans.</p>
-<div class="h-start"><h3>Start here <button type="button" class="linkbtn" id="wel-open" data-no-i18n>Show the welcome card</button></h3><ol><li><b>Choose where and which:</b> the left panel. <b>Area Filter</b> picks counties, watersheds, or an area you draw or upload; <b>Data Filters</b> narrows by name, size, monitoring, drought and pumping.</li><li><b>Pick a system</b> in the <b>Systems</b> list or on the map.</li><li><b>Read it</b> in its tabs: <b>Overview</b> (wells, next steps, where to get help), <b>Water levels</b> (status and triggers), <b>Drought</b> and <b>Pumping</b>. <b>Summary</b> covers every system listed.</li><li><b>Print or share:</b> <b>Board summary</b> on the Overview tab prints one page; <b>Copy link</b> shares the view.</li></ol></div>
+<div class="h-start"><h3>Start here <button type="button" class="linkbtn" id="wel-open" data-no-i18n>Show the welcome card</button></h3><ol><li><b>Choose where and which:</b> the left panel. <b>Area Filter</b> picks counties, watersheds, or an area you draw or upload; <b>Data Filters</b> narrows by name, size, monitoring, drought and pumping.</li><li><b>Pick a system</b> in the <b>Systems</b> list or on the map.</li><li><b>Read it</b> in its tabs: <b>Overview</b> (wells and the headline figures), <b>Water levels</b> (status and triggers), <b>Drought</b>, <b>Pumping</b> and <b>System support</b> (next steps and where to get help). <b>Summary</b> covers every system listed.</li><li><b>Print or share:</b> <b>Board summary</b> on the Overview tab prints one page; <b>Copy link</b> shares the view.</li></ol></div>
 <div class="h-tools"><label class="h-search"><span class="sr-only">Search the Help</span><input type="search" id="help-search" placeholder="Type a word: trigger, pumping, drought…" aria-label="Search the Help"></label><p class="h-nores" id="help-nores" hidden>Nothing in the Help matches.</p></div>
 <nav class="h-toc" aria-label="Contents"><b>Contents:</b> <a href="#h-choose" data-hsec="h-choose">Choosing systems and reading one</a> <a href="#h-status" data-hsec="h-status">Status and triggers</a> <a href="#h-views" data-hsec="h-views">Views, panels, map and charts</a> <a href="#h-terms" data-hsec="h-terms">Terms used</a> <a href="#h-data" data-hsec="h-data">Data</a> <a href="#h-pump" data-hsec="h-pump">Pumping data checks</a> <a href="#h-precip" data-hsec="h-precip">Precipitation and the drought indicator</a> <a href="#h-summary" data-hsec="h-summary">Summary</a> <a href="#h-share" data-hsec="h-share">Sharing, resetting and Spanish</a> <a href="#h-update" data-hsec="h-update">Updating</a></nav>
 <details class="hsec" id="h-choose" open><summary><h3>Choosing systems and reading one</h3></summary>
 <ul>
-  <li><b>Choosing and viewing:</b> the left panel chooses the systems. <b>Area Filter</b> limits them by place: any number of counties and HUC-10 watersheds (by where the supply wells are), areas you draw on the map and boundary files you upload, together; a system in any of them is listed. <b>Data Filters</b> limits them by name and by what they are: network, mutual domestic, size, type, NMED office, pumping data, monitoring, this week's drought and the water level now. The right panel shows the data: <b>Systems</b> is the list of the systems chosen; <b>Summary</b> sums them up and compares periods; <b>Overview</b>, <b>Water levels</b>, <b>Precipitation</b> and <b>Pumping</b> show the selected system.</li>
+  <li><b>Choosing and viewing:</b> the left panel chooses the systems. <b>Area Filter</b> limits them by place: any number of counties and HUC-10 watersheds (by where the supply wells are), areas you draw on the map and boundary files you upload, together; a system in any of them is listed. <b>Data Filters</b> limits them by name and by what they are: network, mutual domestic, size, type, NMED office, pumping data, monitoring, this week's drought and the water level now. The right panel shows the data: <b>Systems</b> is the list of the systems chosen; <b>Summary</b> sums them up and compares periods; <b>Overview</b>, <b>Water levels</b>, <b>Precipitation</b>, <b>Pumping</b> and <b>System support</b> show the selected system.</li>
   <li><b>One system at a time:</b> choosing a system (in the list or on the map) narrows the Systems tab and the Summary to that system alone, and their CSVs too; the map keeps every system listed so you can pick another. <b>✕ Clear selection</b> (in the system's header, above the list, in the Summary, or <b>✕ Clear</b> on a phone's map) shows every system listed again.</li>
   <li><b>Several wells on one chart:</b> on the Water levels tab, the <b>Compare wells on the chart</b> box lists the system's other supply wells and every well within the distance; tick as many as you like, or <b>+ Add all</b>, and <b>✕ Clear all</b> takes them off. The status and triggers stay with the well chosen above; the added wells are drawn in their own colours (shown beside each in the list), ringed on the map, and included in the readings CSV. With more than 8 added, their names leave the chart legend so the chart stays readable.</li>
   <li><b>One well, several records:</b> a well is often recorded under two or three sources (telemetry and hand measurements, NMBGMR and USGS). Records within 10 m of each other are treated as one well when their recorded depths agree (within 10%), or, where a depth is unknown, when their yearly water levels agree (2 or more years in common, median difference 1 ft or less, none over 5 ft) or their names are the same. Such a well is counted once and charted with the readings of all its records (a reading two sources both carry is kept once); the chart-well line names the records. Records whose recorded depths differ are never merged, and pairs that can't be judged stay separate.</li>
   <li><b>List:</b> click a column to sort; with a row selected, the up and down arrow keys move through the systems.</li>
-  <li><b>Next steps and where to get help</b> (a system's Overview tab): what the tool's findings point to, in the four groups of WaterTAP, the Interstate Stream Commission's planning tool; who to call (NMED, NM Rural Water Association, NM WARN for emergencies, RCAC, the Southwest Environmental Finance Center, the Healy monitoring network); a link to WaterTAP; and a <b>Notes and priorities</b> box kept in this browser. <b>Board summary</b> prints all of it on one page for a board or council.</li>
+  <li><b>System support</b> (a system's own tab, to the right of Pumping): what the tool's findings point to, in the four groups of WaterTAP, the Interstate Stream Commission's planning tool; who to call (NMED, NM Rural Water Association, NM WARN for emergencies, RCAC, the Southwest Environmental Finance Center, the Healy monitoring network); a link to WaterTAP; and a <b>Notes and priorities</b> box kept in this browser. <b>Board summary</b> prints all of it on one page for a board or council.
+    <ul><li><b>RCAC in New Mexico:</b> RCAC maps regionalization efforts here, and those layers carry a PWS ID, so a system that appears in one is matched exactly and named. Its project layer carries no PWS ID, so projects that mention the system's name or town are offered as <b>candidates to check</b>, never as a match. Both are read live from RCAC.</li>
+    <li><b>NM Rural Water Association:</b> the programs a small system here actually uses — training and operator exams, the apprenticeship, NM WARN for emergencies, source water protection, the Sanitary Projects Act most mutual domestics are organised under, and funding.</li></ul></li>
 </ul>
 </details>
 <details class="hsec" id="h-status"><summary><h3>Status and triggers</h3></summary>
@@ -302,9 +306,9 @@
 <!-- Drought Monitor history: data/usdm.js is refreshed every Friday by .github/workflows/drought.yml (tools/build_drought.py) -->
 <script src="https://cdnjs.cloudflare.com/ajax/libs/pako/2.1.0/pako.min.js"></script>
 <script src="data/usdm.js?v=202612120954"></script>
-<script src="js/i18n-es.js?v=2026-12-17b"></script>
-<script src="js/i18n-es-help.js?v=2026-12-17b"></script>
+<script src="js/i18n-es.js?v=2026-12-17c"></script>
+<script src="js/i18n-es-help.js?v=2026-12-17c"></script>
 <script src="js/nm-water-methods.js?v=1.0.0"></script>
-<script src="js/app.js?v=2026-12-17b"></script>
+<script src="js/app.js?v=2026-12-17c"></script>
 </body>
 </html>

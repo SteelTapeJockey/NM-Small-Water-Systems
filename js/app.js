@@ -1389,7 +1389,7 @@ function renderMapSystems(){
 }
 
 // ---- layout: the left drawer chooses, the right drawer shows; both resize and hide (sizes remembered; double-click a handle to reset)
-const SYS_TABS = ['overview', 'levels', 'drought', 'pumping'];
+const SYS_TABS = ['overview', 'levels', 'drought', 'pumping', 'support'];
 function setupLayout(){
   const side = $('side'), panel = $('panel');
   const sideMax = () => Math.max(280, Math.min(620, window.innerWidth * .4));
@@ -1711,6 +1711,95 @@ const HELP_LINKS = [
   ['Healy Collaborative Groundwater Monitoring Network', 'https://geoinfo.nmt.edu/resources/water/cgmn/', 'the NM Bureau of Geology measures water levels in wells at no cost to the owner, mutual domestic systems especially',
     'el Buró de Geología de NM mide los niveles de agua en pozos sin costo para el dueño, sobre todo en asociaciones mutuas domésticas', 'Red Colaborativa Healy de Monitoreo de Agua Subterránea'],
 ];
+
+// ---- System support: RCAC and the NM Rural Water Association ------------------------------------------------------------
+// RCAC publishes two things for New Mexico that bear on a small system. Its regionalization layers carry a PWS ID, so those
+// match a system exactly. Its project list does not: the system is named only in the project's own text, so those are offered
+// as candidates to check, never as a match.
+const RCAC_ORG = 'https://services7.arcgis.com/VvDhjy22O6ebUca0/arcgis/rest/services';
+const RCAC_REG = RCAC_ORG + '/NM_Regionalization/FeatureServer';
+const RCAC_PROJ = RCAC_ORG + '/2025_RCAC_Projects/FeatureServer/2';
+const RCAC_LINKS = [
+  ['RCAC environmental services', 'https://www.rcac.org/environmental/', 'Servicios ambientales de RCAC', 'technical help to keep a small water, wastewater or solid waste system running: rates, financial records, operations and maintenance plans, emergency response plans',
+    'ayuda técnica para mantener funcionando un sistema pequeño de agua, aguas residuales o residuos sólidos: tarifas, registros financieros, planes de operación y mantenimiento, planes de respuesta a emergencias'],
+  ['RCAC lending', 'https://www.rcac.org/lending/', 'Préstamos de RCAC', 'loans for environmental infrastructure, including short-term and predevelopment loans that bridge a grant',
+    'préstamos para infraestructura ambiental, incluidos préstamos a corto plazo y de predesarrollo que sirven de puente para una subvención'],
+  ['RCAC with Native communities', 'https://www.rcac.org/native-communities/', 'RCAC con comunidades nativas', 'drinking water and wastewater help for Tribes and Native communities',
+    'ayuda de agua potable y aguas residuales para tribus y comunidades nativas']
+];
+const NMRWA_LINKS = [
+  ['Training calendar', 'https://nmrwa.org/events', 'Calendario de capacitaciones', 'classes for operators and boards, with credit hours', 'clases para operadores y juntas, con horas de crédito'],
+  ['Exams and study guides', 'https://nmrwa.org/exams-study-guides/', 'Exámenes y guías de estudio', 'operator certification exams and what to study', 'exámenes de certificación de operadores y qué estudiar'],
+  ['Apprenticeship', 'https://nmrwa.org/apprenticeship/', 'Aprendizaje', 'a paid route to a certified operator, which small systems use to replace one who is retiring',
+    'una ruta pagada para formar un operador certificado, que los sistemas pequeños usan para reemplazar a uno que se jubila'],
+  ['NM WARN', 'https://nmrwa.org/nmwarn/', 'NM WARN', 'utilities helping utilities in an emergency: sign up before you need it, not during',
+    'sistemas que se ayudan entre sí en una emergencia: inscríbase antes de necesitarlo, no durante'],
+  ['Source water protection', 'https://nmrwa.org/source-water-protection/', 'Protección del agua de origen', 'a plan for protecting what the system draws from', 'un plan para proteger aquello de lo que el sistema extrae'],
+  ['Sanitary Projects Act', 'https://nmrwa.org/sanitary-projects-act/', 'Ley de Proyectos Sanitarios', 'the law most New Mexico mutual domestic associations are organised under, and what it requires of a board',
+    'la ley bajo la cual se organizan la mayoría de las asociaciones mutuas domésticas de Nuevo México, y lo que exige de una junta'],
+  ['Funding programs', 'https://nmrwa.org/funding-programs/', 'Programas de financiamiento', 'the funding NMRWA points systems to', 'el financiamiento al que NMRWA dirige a los sistemas'],
+  ['Join NMRWA', 'https://nmrwa.org/join/', 'Afiliarse a NMRWA', 'membership, which is what opens most of the above', 'membresía, que es lo que da acceso a la mayoría de lo anterior']
+];
+// Each regionalization layer is one effort and carries the PWS ID of the system it is built around, so the index is read once
+// per visit and then matched exactly. A system can appear in more than one effort.
+let rcacRegIdx = null;
+function rcacRegions(){
+  if(rcacRegIdx) return rcacRegIdx;
+  return (rcacRegIdx = (async () => {
+    const meta = await retry1(async () => (await fetchT(RCAC_REG + '?f=json', null, 25000)).json());
+    if(meta && meta.error) throw new Error(meta.error.message || 'error');
+    const layers = (meta.layers || []);
+    const got = await Promise.all(layers.map(async l => {
+      try{
+        const u = RCAC_REG + '/' + l.id + '/query?' + new URLSearchParams({where: '1=1',
+          outFields: 'Water_Syst,PublicSyst,Sys_Type,CITY', returnGeometry: 'false', f: 'json'});
+        const j = await (await fetchT(u, null, 25000)).json();
+        return (j.results || j.features || []).map(f => ({group: l.name, ...(f.attributes || {})}));
+      }catch(e){ return []; }
+    }));
+    const by = new Map();
+    got.flat().forEach(r => {
+      const id = String(r.Water_Syst || '').trim().toUpperCase();
+      if(!/^NM\d+$/.test(id)) return;
+      if(!by.has(id)) by.set(id, []);
+      by.get(id).push(r);
+    });
+    return {by, count: got.flat().length, groups: layers.length};
+  })());
+}
+let rcacProjIdx = null;
+function rcacProjects(){
+  if(rcacProjIdx) return rcacProjIdx;
+  return (rcacProjIdx = (async () => {
+    const u = RCAC_PROJ + '/query?' + new URLSearchParams({where: "UPPER(State)='NM'",
+      outFields: 'Project_Name,Community_Name,City,State', returnGeometry: 'false', f: 'json'});
+    const j = await retry1(async () => (await fetchT(u, null, 25000)).json());
+    if(j && j.error) throw new Error(j.error.message || 'error');
+    return (j.features || []).map(f => f.attributes || {});
+  })());
+}
+// Words worth matching on: the system's own name without the words every system shares, plus its town.
+const RCAC_STOP = new Set(['mdwca', 'mdw', 'mutual', 'domestic', 'water', 'consumers', 'association', 'assoc', 'users', 'system',
+  'systems', 'community', 'co', 'inc', 'the', 'of', 'and', 'de', 'la', 'el', 'los', 'las', 'village', 'town', 'city', 'county',
+  'district', 'utility', 'utilities', 'authority', 'sewer', 'wastewater', 'ww', 'cdp', 'nm', 'new', 'mexico', 'regional', 'assn']);
+function rcacTerms(sys){
+  const words = String(sys.name || '').toLowerCase().replace(/[^a-z0-9ñáéíóú ]+/g, ' ').split(/\s+/)
+    .filter(w => w.length > 3 && !RCAC_STOP.has(w));
+  const city = String(sys.city || '').toLowerCase().replace(/[^a-z0-9ñáéíóú ]+/g, ' ').trim();
+  return {words: [...new Set(words)], city: city && city.length > 3 && !RCAC_STOP.has(city) ? city : ''};
+}
+function rcacCandidates(sys, rows){
+  const {words, city} = rcacTerms(sys);
+  if(!words.length && !city) return [];
+  return rows.map(r => {
+    const hay = [r.Project_Name, r.Community_Name, r.City].filter(Boolean).join(' · ').toLowerCase();
+    const hitName = words.filter(w => hay.includes(w));
+    const hitCity = city && hay.includes(city);
+    if(!hitName.length && !hitCity) return null;
+    return {r, why: hitName.length ? tx('name', 'nombre') : tx('town', 'pueblo'), strong: hitName.length > 0};
+  }).filter(Boolean).sort((a, b) => (b.strong ? 1 : 0) - (a.strong ? 1 : 0)).slice(0, 8);
+}
+
 const WT_GROUPS = ['Environmental Management', 'Infrastructure', 'Capacity Building and Planning', 'Water Rights'];
 // WaterTAP's own Spanish names for its groups and tasks (watertap.mainstreamnm.org/tool?lang=es)
 const WT_ES = {'Environmental Management': 'Gestión Ambiental', 'Infrastructure': 'Infraestructura', 'Capacity Building and Planning': 'Desarrollo de Capacidades y Planificación', 'Water Rights': 'Derechos de Agua',
@@ -1797,6 +1886,32 @@ function nextStepsHtml(sys){
     <div class="ns-groups">${WT_GROUPS.map(g => `<div class="ns-g"><h4>${esc(wtName(g))}</h4><ul>${(out[g].length ? out[g] : [tx('Nothing flagged by this tool.', 'Esta herramienta no señala nada.')]).map(x => `<li>${x}</li>`).join('')}</ul></div>`).join('')}</div>
     <h4 class="ns-help">${tx('Where to get help', 'Dónde pedir ayuda')}</h4>${helpListHtml(sys)}
     <p class="noprint"><a class="btn small primary" href="${wtl}" target="_blank" rel="noopener">${tx('Open WaterTAP ↗', 'Abrir WaterTAP ↗')}</a> <span class="hint">${tx(`and pick <b>${esc(sys.id)}</b> (${esc(sys.name)}) in its list.`, `y elija <b>${esc(sys.id)}</b> (${esc(sys.name)}) en su lista.`)}</span></p>`;
+}
+// RCAC's own two New Mexico layers, read live: an exact PWS-ID match for regionalization, and projects offered as candidates.
+async function renderRcac(sys){
+  const box = $('rcac-box'); if(!box) return;
+  const parts = [];
+  try{
+    const idx = await rcacRegions(), hit = idx.by.get(String(sys.id).toUpperCase()) || [];
+    if(hit.length){
+      parts.push(`<div class="find">${tx(`RCAC lists this system in <b>${hit.map(h => esc(h.group)).join('</b>, <b>')}</b>, ${hit.length === 1 ? 'a regionalization effort' : 'regionalization efforts'} it maps in New Mexico. Regionalization is systems joining up to share an operator, a source, billing or a board.`,
+        `RCAC incluye este sistema en <b>${hit.map(h => esc(h.group)).join('</b>, <b>')}</b>, ${hit.length === 1 ? 'un esfuerzo de regionalización' : 'esfuerzos de regionalización'} que mapea en Nuevo México. La regionalización es que varios sistemas se unan para compartir un operador, una fuente, la facturación o una junta.`)}</div>`);
+    } else {
+      parts.push(`<p class="hint">${tx(`This system is not in RCAC's New Mexico regionalization layers (${idx.groups} efforts mapped). That means only that RCAC has not mapped it, not that joining up is off the table.`,
+        `Este sistema no está en las capas de regionalización de Nuevo México de RCAC (${idx.groups} esfuerzos mapeados). Eso solo significa que RCAC no lo ha mapeado, no que unirse quede descartado.`)}</p>`);
+    }
+  }catch(e){ parts.push(`<p class="hint">${tx('RCAC\'s regionalization layers did not answer.', 'Las capas de regionalización de RCAC no respondieron.')}</p>`); }
+  try{
+    const rows = await rcacProjects(), cand = rcacCandidates(sys, rows);
+    if(cand.length){
+      parts.push(`<h4 class="ns-help">${tx('RCAC projects that may be this system', 'Proyectos de RCAC que podrían ser este sistema')}</h4>` +
+        `<p class="hint">${tx('RCAC\'s project list carries no PWS ID, so these are matched on the words in the project and the town, not on an ID. Check before relying on one.', 'La lista de proyectos de RCAC no lleva un ID de PWS, así que estos se emparejan por las palabras del proyecto y el pueblo, no por un ID. Verifique antes de confiar en alguno.')}</p>` +
+        `<ul class="help-list">${cand.map(c => `<li>${esc(c.r.Project_Name || tx('Project', 'Proyecto'))}${c.r.Community_Name ? ' <small>· ' + esc(c.r.Community_Name) + '</small>' : ''} <small>(${tx('matched on', 'emparejado por')} ${esc(c.why)})</small></li>`).join('')}</ul>`);
+    }
+    parts.push(`<p class="hint">${tx(`RCAC records <b>${rows.length}</b> environmental projects in New Mexico in its 2025 layer — rate studies, financial records, operations and emergency response plans, wastewater audits — which is the kind of help it gives a system this size.`,
+      `RCAC registra <b>${rows.length}</b> proyectos ambientales en Nuevo México en su capa de 2025 — estudios de tarifas, registros financieros, planes de operación y de respuesta a emergencias, auditorías de aguas residuales — que es el tipo de ayuda que da a un sistema de este tamaño.`)}</p>`);
+  }catch(e){ parts.push(`<p class="hint">${tx('RCAC\'s project layer did not answer.', 'La capa de proyectos de RCAC no respondió.')}</p>`); }
+  box.innerHTML = parts.join('');
 }
 function renderNextSteps(){
   const el = $('next-steps'), sys = S.sel && S.byId.get(S.sel); if(!el || !sys) return;
@@ -1997,10 +2112,9 @@ function renderDetail(){
       <div class="fact"><div class="v"><span class="tag ${sys._mon}">${sys._mon === 'near' ? dist(sys._nearest[1]) : MON_WORD[sys._mon]}</span></div><div class="l">monitoring: ${sys._mon === 'own' ? 'water levels are measured in one of its supply wells' : sys._mon === 'near' ? 'no supply well measured; nearest other well measured in or after ' + S.f.since : esc(gapTxt(sys))}</div></div>
     </div>
   </div>
-  <div class="card" id="card-next"><h3>Next steps and where to get help</h3><div id="next-steps"></div>
-    <h4 class="ns-help"><label for="ns-notes">${tx('Notes and priorities', 'Notas y prioridades')}</label></h4>
-    <textarea id="ns-notes" class="ns-notes" rows="4" placeholder="${tx('Your priorities, decisions and who is doing what. Kept in this browser for this system and printed on the Board summary.', 'Sus prioridades, decisiones y quién hace qué. Se guardan en este navegador para este sistema y se imprimen en el Resumen para la junta.')}">${esc(sysNotes(sys.id))}</textarea>
-    <div class="hint" id="ns-notes-saved" aria-live="polite"></div></div>
+  <div class="card noprint" id="card-next-moved"><h3>Next steps and where to get help</h3>
+    <p class="hint">${tx('These are on the <b>System support</b> tab, together with RCAC in New Mexico and NM Rural Water Association programs.', 'Esto está en la pestaña <b>Apoyo al sistema</b>, junto con RCAC en Nuevo México y los programas de la Asociación de Agua Rural de Nuevo México.')}
+    <button type="button" class="linkbtn" data-goto-tab="support">${tx('Open System support ›', 'Abrir Apoyo al sistema ›')}</button></p></div>
   <div class="card">
     <h3>Supply wells and springs<span class="spacer"></span><span class="note noprint">OSE records are matched within ${D.rules.match_m} m, or within ${D.rules.confirm_m} m when the owner names the system and the depth agrees</span></h3>
     <div style="overflow-x:auto"><table class="wells"><thead><tr><th>Supply well (NMED)</th><th>Depth</th><th>OSE well record</th><th>Metered pumping</th><th title="A well with water-level readings at this supply well">Water levels measured</th><th class="noprint">Pump intake</th></tr></thead><tbody>${rows}</tbody></table></div>
@@ -2080,6 +2194,20 @@ function renderDetail(){
       <ul><li>${tx('Reports are counted where they are filed: a statewide emergency is filed under every county, and a quiet county may simply have no reporters.', 'Los reportes se cuentan donde se archivan: una emergencia estatal se archiva en cada condado, y un condado sin reportes puede simplemente no tener observadores.')}</li></ul>
     </details>
   </div>`);
+  $('pane-support').innerHTML = `
+  <div class="card" id="card-next"><h3>Next steps and where to get help</h3><div id="next-steps"></div>
+    <h4 class="ns-help"><label for="ns-notes">${tx('Notes and priorities', 'Notas y prioridades')}</label></h4>
+    <textarea id="ns-notes" class="ns-notes" rows="4" placeholder="${tx('Your priorities, decisions and who is doing what. Kept in this browser for this system and printed on the Board summary.', 'Sus prioridades, decisiones y quién hace qué. Se guardan en este navegador para este sistema y se imprimen en el Resumen para la junta.')}">${esc(sysNotes(sys.id))}</textarea>
+    <div class="hint" id="ns-notes-saved" aria-live="polite"></div></div>
+  <div class="card"><h3>${tx('RCAC in New Mexico', 'RCAC en Nuevo México')}</h3>
+    <div id="rcac-box"><p class="hint">${tx('Reading RCAC\'s New Mexico layers…', 'Leyendo las capas de Nuevo México de RCAC…')}</p></div>
+    <ul class="help-list">${RCAC_LINKS.map(([t, u, tes, d, des]) => `<li><a href="${u}" target="_blank" rel="noopener">${esc(tx(t, tes))}</a>: ${esc(tx(d, des))}</li>`).join('')}</ul>
+  </div>
+  <div class="card"><h3>${tx('NM Rural Water Association', 'Asociación de Agua Rural de Nuevo México')}</h3>
+    <p class="hint">${tx('Free technical assistance and training for New Mexico systems, and the association most small systems here belong to. (505) 884-1031.', 'Asistencia técnica y capacitación gratuitas para los sistemas de Nuevo México, y la asociación a la que pertenece la mayoría de los sistemas pequeños de aquí. (505) 884-1031.')}</p>
+    <ul class="help-list">${NMRWA_LINKS.map(([t, u, tes, d, des]) => `<li><a href="${u}" target="_blank" rel="noopener">${esc(tx(t, tes))}</a>: ${esc(tx(d, des))}</li>`).join('')}</ul>
+  </div>
+`;
   $('pane-pumping').innerHTML = `
   <div class="card">
     <h3>Metered pumping (OSE)<span class="spacer"></span>${sys._pumpYrs.size ? '<button class="btn mini noprint" data-png="pump-canvas" title="Save the chart">PNG</button> <button class="btn mini noprint" id="pump-csv">Pumping (CSV)</button>' : ''}</h3>
@@ -2111,12 +2239,13 @@ function renderDetail(){
   if($('pump-csv')) $('pump-csv').addEventListener('click', () => pumpCsv(sys));
   if($('pump-qc-csv')) $('pump-qc-csv').addEventListener('click', () => downloadCsv(`pumping_checks_${sys.id}.csv`, pumpQcCsv([sys])));
   el.querySelectorAll('[data-png]').forEach(b => b.addEventListener('click', () => savePng(b.dataset.png, sys)));
-  $('btn-print').addEventListener('click', doPrint); $('btn-board').addEventListener('click', printBoard); renderNextSteps();
+  $('btn-print').addEventListener('click', doPrint); $('btn-board').addEventListener('click', printBoard); renderNextSteps(); renderRcac(sys);
   { const ta = $('ns-notes'), id = sys.id; let t = null; const save = () => { clearTimeout(t); setSysNotes(id, ta.value); $('ns-notes-saved').textContent = tx('Saved in this browser.', 'Guardado en este navegador.'); };
     ta.addEventListener('input', () => { clearTimeout(t); t = setTimeout(save, 400); }); ta.addEventListener('blur', save); }
   $('btn-cand').addEventListener('click', () => { setCand(sys.id, !cands().has(sys.id)); renderList(); renderDetail(); });
   $('btn-unsel').addEventListener('click', clearSel); $('btn-onmap').addEventListener('click', () => mview('map'));
   el.querySelectorAll('[data-ref]').forEach(b => b.addEventListener('click', () => { S.ref = +b.dataset.ref; renderDetail(); if(b.closest('#pane-overview')) setTab('levels'); }));
+  el.querySelectorAll('[data-goto-tab]').forEach(b => b.addEventListener('click', () => { setTab(b.dataset.gotoTab); const c = $('card-next'); if(c) c.scrollIntoView({block: 'start'}); }));
   el.querySelectorAll('[data-cands]').forEach(b => b.addEventListener('click', () => { const k = srcKey(sys, sys.wells[+b.dataset.cands]); open.has(k) ? open.delete(k) : open.add(k); renderDetail(); }));
   el.querySelectorAll('[data-accept]').forEach(b => b.addEventListener('click', () => { setChoice(srcKey(sys, sys.wells[+b.dataset.accept]), {pod: b.dataset.pod, at: today}); refresh(); toast('Accepted ' + b.dataset.pod + ' as this supply well\'s OSE record'); }));
   el.querySelectorAll('[data-reject]').forEach(b => b.addEventListener('click', () => { setChoice(srcKey(sys, sys.wells[+b.dataset.reject]), {pod: null, at: today}); refresh(); }));
@@ -2204,7 +2333,7 @@ async function renderLevels(){
   if(st.rank != null) why += `<br><span class="hint">For context (not a trigger): deeper than ${fmt(st.rank)}% of the ${st.nBase} ${st.seasonal ? win(lastP.m) + ' ' : ''}readings from ${bYrs}.</span>`;
   if(st.stale) why = `<b>No current status:</b> the latest reading is ${Math.floor(st.ageMonths / 12)} years old (it would have been <i>${esc(LEVEL_WORD[st.levelThen] || st.levelThen)}</i> then).<br>` + why;
   else if(st.ageMonths > 12) why += `<br><span class="up">The latest reading is ${Math.floor(st.ageMonths / 12)} year${st.ageMonths >= 24 ? 's' : ''} old.</span>`;
-  stEl.innerHTML = `<div class="status ${st.level}"><div class="lvl"><i style="background:var(${LEVEL_VAR[st.level]})"></i>${lbl}</div><div class="why">${why}<span id="why-dm"></span><span id="why-precip"></span>${st.level === 'critical' || st.level === 'warning' ? `<br><button type="button" class="linkbtn noprint" data-goto-tab="overview">Next steps and where to get help ›</button>` : ''}</div></div>`;
+  stEl.innerHTML = `<div class="status ${st.level}"><div class="lvl"><i style="background:var(${LEVEL_VAR[st.level]})"></i>${lbl}</div><div class="why">${why}<span id="why-dm"></span><span id="why-precip"></span>${st.level === 'critical' || st.level === 'warning' ? `<br><button type="button" class="linkbtn noprint" data-goto-tab="support">Next steps and where to get help ›</button>` : ''}</div></div>`;
   stEl.querySelectorAll('[data-goto-tab]').forEach(b => b.addEventListener('click', () => { setTab(b.dataset.gotoTab); const c = $('card-next'); if(c) c.scrollIntoView({block: 'start'}); }));
   whyDm();
   const dot = l => `<span class="dot" style="background:var(${LEVEL_VAR[l]})"></span>`;
@@ -3213,7 +3342,7 @@ function welcomeHtml(){
        `${b('Bombeo y derechos de agua')}: el bombeo medido por año con revisión de los datos, galones por persona por día y los derechos de agua de la OSE al lado.`),
     tx(`${b('Wells and background')}: supply wells matched to OSE records and to wells with water levels; wildfire, colonias, funding projects, aquifer tests and inactive sources.`,
        `${b('Pozos y contexto')}: pozos de suministro enlazados a registros de la OSE y a pozos con niveles; incendios, colonias, proyectos con financiamiento, pruebas de acuífero y fuentes inactivas.`),
-    tx(`${b('Next steps')}: what the findings point to, in WaterTAP's terms, and where to get help.`, `${b('Próximos pasos')}: a qué apuntan los resultados, en los términos de WaterTAP, y dónde pedir ayuda.`)])}
+    tx(`${b('System support')}: what the findings point to in WaterTAP's terms, where to get help, RCAC in New Mexico and NM Rural Water Association programs.`, `${b('Apoyo al sistema')}: a qué apuntan los resultados en los términos de WaterTAP, dónde pedir ayuda, RCAC en Nuevo México y los programas de la Asociación de Agua Rural de Nuevo México.`)])}
   ${sec(tx('Tips', 'Consejos'), [
     tx(`${b('Map · Data · Side by side')} at the top changes the layout. On a phone, the bar at the bottom switches between Choose, Map and Data.`,
        `${b('Mapa · Datos · Lado a lado')} arriba cambia la disposición. En un teléfono, la barra de abajo cambia entre Elegir, Mapa y Datos.`),

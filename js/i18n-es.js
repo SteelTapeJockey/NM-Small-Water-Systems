@@ -33,6 +33,10 @@
   'Match by geologic unit where it\'s recorded': 'Comparar por unidad geológica donde esté registrada', 'Only candidates': 'Solo candidatos', 'Drought Monitor this week': 'Monitor de Sequía esta semana', 'Wildfire perimeters, last five years': 'Perímetros de incendios, últimos cinco años', 'Colonias (HUD)': 'Colonias (HUD)', 'OSE declared groundwater basins': 'Cuencas de agua subterránea declaradas por la OSE', 'OSE water-right regulation areas': 'Áreas con reglas de derechos de agua de la OSE',
   // legend groups and the flood and wildfire hazard layers
   'Wildfire': 'Incendios forestales', 'Flood (FEMA)': 'Inundación (FEMA)', 'Land and boundaries': 'Terrenos y límites',
+  // the System support tab
+  'System support': 'Apoyo al sistema',
+  "Next steps in WaterTAP's terms, where to get help, RCAC in New Mexico and NM Rural Water Association programs":
+    'Próximos pasos en los términos de WaterTAP, dónde pedir ayuda, RCAC en Nuevo México y los programas de la Asociación de Agua Rural de Nuevo México',
   'Climate (PRISM)': 'Clima (PRISM)',
   'Average yearly precipitation (1991–2020)': 'Precipitación promedio anual (1991–2020)',
   'Average temperature (1981–2010)': 'Temperatura promedio (1981–2010)',
