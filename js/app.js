@@ -309,14 +309,66 @@ const ANOM = {   // the harvester's anomaly types (pod_explorer.py), with what e
 };
 const anomName = t => (ANOM[t] || [t])[0];
 function pumpRows(o){ return (o && o.pump || []).map(r => ({y: r[0], rep: r[1], cln: r.length > 2 ? r[2] : r[1]})); }
+// OSE meters points of diversion, not NMED's supply wells, and a system usually has more PODs than supply wells: a replacement
+// well beside the old one, a second POD on the same right, a well NMED never listed. Matching one POD to each supply well
+// therefore loses the rest - 460 PODs carrying 6,325 well-years of metered diversions counted for nobody, and 123 systems read
+// as having no pumping at all while OSE held figures for them (Cerro Regional is one: its 1940 well RG-28483 has reported every
+// year since 2006). A POD is this system's when OSE's own owner field names it, so pumping is summed over every such POD, not
+// over one per well. Where two systems' names fit one owner string equally well (two schools, a city and a mobile home park of
+// the same name), neither takes it: it stays a candidate and is listed for review, because guessing would move one system's
+// water to another. Names are compared on distinctive words only - the words nearly every system shares are dropped.
+const OWNER_STOP = new Set(('MDWCA MUTUAL DOMESTIC WATER CONSUMERS CONSUMER ASSOCIATION ASSN AND SEWAGE WORKS MDWA MDWUA INC THE MDWC WUA DWCA SYSTEM SYSTEMS ' +
+  'COMMUNITY COMPANY UTILITY UTILITIES CORP CITY TOWN VILLAGE COUNTY ESTATES PARK SUBDIVISION SERVICE SERVICES ASSOC CORPORATION ' +
+  'DISTRICT ACRES HOMEOWNERS USERS COOP COOPERATIVE AUTHORITY REGIONAL NEW MEXICO SANITATION').split(' '));
+const ownTok = v => { const o = new Set(); (String(v || '').toUpperCase().match(/[A-Z]+/g) || []).forEach(t => { if(t.length > 3 && !OWNER_STOP.has(t)) o.add(t); }); return o; };
+// built once per visit from the data file alone (w.ose and w.cand), so a user's accept or reject never changes it
+function podIndex(){
+  if(S._podIx) return S._podIx;
+  const pods = new Map();
+  S.sys.forEach(sys => { const st = ownTok(sys.name);
+    sys.wells.forEach(w => {
+      const see = (o, conf) => { if(!o || !o.pod) return;
+        let e = pods.get(o.pod); if(!e){ e = {pod: o.pod, o: o, claims: []}; pods.set(o.pod, e); }
+        if((o.pump || []).length > ((e.o.pump || []).length)) e.o = o;
+        const ot = ownTok(o.owner); let n = 0; st.forEach(t => { if(ot.has(t)) n++; });
+        e.claims.push({sys: sys, score: n, well: w.name, conf: conf}); };
+      see(w.ose, true); (w.cand || []).forEach(c => see(c, false));
+    }); });
+  const extra = new Map(), ties = [];
+  pods.forEach(e => {
+    if(!(e.o.pump || []).length) return;                 // no meter record: nothing to count
+    if(e.claims.some(c => c.conf)) return;               // already counted through a supply well
+    const own = e.claims.filter(c => c.score > 0);
+    if(!own.length) return;                              // OSE's owner does not name any system here
+    let top = 0; own.forEach(c => { if(c.score > top) top = c.score; });
+    const best = own.filter(c => c.score === top), ids = [];
+    best.forEach(c => { if(ids.indexOf(c.sys.id) < 0) ids.push(c.sys.id); });
+    if(ids.length > 1){ const seen = []; best.forEach(c => { if(seen.indexOf(c.sys) < 0) seen.push(c.sys); });
+      ties.push({pod: e.pod, owner: e.o.owner, af: (e.o.pump || []).length, sys: seen}); return; }
+    const b = best[0];
+    if(!extra.has(b.sys.id)) extra.set(b.sys.id, []);
+    extra.get(b.sys.id).push(Object.assign({}, e.o, {_how: 'owner', _well: b.well}));
+  });
+  return (S._podIx = {extra: extra, ties: ties});
+}
+const podTies = sys => podIndex().ties.filter(t => t.sys.some(x => x.id === sys.id));
+// every POD whose diversions count as this system's, deduped, so accepting a candidate for a well never counts it twice
+function sysPods(sys){
+  const out = [], seen = new Set();
+  sys.wells.forEach(w => { const o = w._ose; if(o && !seen.has(o.pod)){ seen.add(o.pod); out.push(Object.assign({}, o, {_how: 'well', _well: w.name})); } });
+  (podIndex().extra.get(sys.id) || []).forEach(o => { if(!seen.has(o.pod)){ seen.add(o.pod); out.push(o); } });
+  return out;
+}
 function pumpingOf(sys, cy){
   const byYr = new Map(), repYr = new Map(), meters = new Map(), per = new Map(), anoms = []; let nPump = 0, nOse = 0;
-  sys.wells.forEach(w => { const o = w._ose; if(!o) return; nOse++; if(!o.pump) return; nPump++; per.set(o.pod, new Map());
+  let nWellPump = 0;
+  sys.wells.forEach(w => { const o = w._ose; if(!o) return; nOse++; if((o.pump || []).length) nWellPump++; });
+  sysPods(sys).forEach(o => { if(!o.pump) return; nPump++; per.set(o.pod, new Map());
     pumpRows(o).forEach(r => { const v = r.cln != null ? r.cln : (r.rep || 0); byYr.set(r.y, (byYr.get(r.y) || 0) + v); repYr.set(r.y, (repYr.get(r.y) || 0) + (r.rep || 0));
       per.get(o.pod).set(r.y, v); if(!meters.has(r.y)) meters.set(r.y, new Set()); meters.get(r.y).add(o.pod); });
-    (o.anom || []).forEach(a => anoms.push({pod: o.pod, well: w.name, t: a[0], y: a[1], d: a[2], af: a[3], x: a[4]})); });
+    (o.anom || []).forEach(a => anoms.push({pod: o.pod, well: o._well, t: a[0], y: a[1], d: a[2], af: a[3], x: a[4]})); });
   anoms.sort((a, b) => (b.y || 0) - (a.y || 0));
-  sys._nOse = nOse; sys._nPump = nPump; sys._pumpYrs = byYr; sys._pumpRep = repYr; sys._anoms = anoms;
+  sys._nOse = nOse; sys._nPump = nPump; sys._nWellPump = nWellPump; sys._pumpYrs = byYr; sys._pumpRep = repYr; sys._anoms = anoms;
   const yrs = [...byYr.keys()].filter(y => y !== S.partialYr).sort((a, b) => a - b);
   // the latest year in which every meter that reported the year before reported too (at most two years passed over: a meter
   // that stopped for good should not hide the system's recent pumping for ever)
@@ -376,7 +428,7 @@ function pumpChange(sys, per, yrs, last, odd){
 // figure in both periods are summed. full = every meter reported in every year of both. kind: 'both' | 'onlyA' | 'onlyB' | 'none'.
 function pumpPeriods(sys, A, B){
   const skip = y => y === S.partialYr;
-  const M = sys.wells.map(w => w._ose).filter(o => o && o.pump).map(o => { const m = new Map(); pumpRows(o).forEach(r => { const v = r.cln != null ? r.cln : r.rep; if(v != null && !skip(r.y)) m.set(r.y, v); }); return {pod: o.pod, m}; });
+  const M = sysPods(sys).filter(o => o && o.pump).map(o => { const m = new Map(); pumpRows(o).forEach(r => { const v = r.cln != null ? r.cln : r.rep; if(v != null && !skip(r.y)) m.set(r.y, v); }); return {pod: o.pod, m}; });
   const yrsIn = (m, Y) => Y.filter(y => m.m.has(y)), mean = (m, Y) => { const ys = yrsIn(m, Y); return ys.reduce((t, y) => t + m.m.get(y), 0) / ys.length; };
   const both = M.filter(m => yrsIn(m, A).length && yrsIn(m, B).length);
   const out = {meters: both.length, of: M.length, skipped: [...A, ...B].filter(skip)};
@@ -427,7 +479,7 @@ const COLS = [
   {k: 'pop', t: 'People', title: 'Population served (NMED)'},
   {k: 'wells', t: 'Supply wells', title: 'Supply wells and springs (NMED)'},
   {k: 'ose', t: 'OSE matched', title: 'Supply wells matched to an OSE well record'},
-  {k: 'metered', t: 'Metered', title: 'Matched supply wells with metered pumping'},
+  {k: 'metered', t: 'Metered', title: 'OSE records with metered pumping in the system\'s name (a system can have more than it has supply wells)'},
   {k: 'pump', t: 'Pumped AF', title: 'Metered pumping in the last complete OSE year, acre-feet, matched wells only'},
   {k: 'chg', t: 'Pump chg', title: 'Pumping, mean of the last 3 complete years against the 3 before'},
   {k: 'mon', t: 'Monitoring', title: 'Supply well: one of the system\'s supply wells has water-level readings. Otherwise the distance to the nearest other well measured in or after the chosen year. None: no such well within the chosen distance.'},
@@ -551,8 +603,8 @@ function renderList(){
     return `<tr data-id="${esc(s.id)}" tabindex="0" class="${S.sel === s.id ? 'cur' : ''}">
       <td class="nm">${cands().has(s.id) ? '<span class="star" title="Candidate">★</span> ' : ''}${esc(s.name)}<small>${esc(s.county)} · ${s.size}${s.type !== 'C' ? ' · ' + (TYPE_NAMES[s.type] || s.type) : ''}${s.mdw && !S.f.mdw ? ' · mutual domestic' : ''}${TM.has(s.id) && S.f.kind !== 'tm' ? ' · Thornburg Monitoring' : ''}</small></td>
       <td>${fmt(s.pop)}</td>
-      <td title="${s.wells.length} supply wells and springs (NMED)">${s.wells.length}</td><td title="${s._nOse} of ${s.wells.length} matched to an OSE well record">${s._nOse}</td><td title="${s._nPump} of ${s.wells.length} with metered pumping">${s._nPump}</td>
-      <td title="${s._pumpLast ? esc(['OSE year ' + s._pumpLast + ', ' + s._nPump + ' of ' + s.wells.length + ' supply wells metered; flagged meter readings left out', ...s._pumpFlags].join('\n')) : 'No metered pumping found'}">${s._pumpAf == null ? '–' : `${s._pumpFlags.length ? '<span class="pflag" aria-label="pumping data checks">⚠</span> ' : ''}${fmt(s._pumpAf, s._pumpAf < 10 ? 1 : 0)} <small class="yr${s._pumpLast < new Date().getFullYear() - PUMP_CHECK.staleYears ? ' old' : ''}">${s._pumpLast}</small>`}</td>
+      <td title="${s.wells.length} supply wells and springs (NMED)">${s.wells.length}</td><td title="${s._nOse} of ${s.wells.length} matched to an OSE well record">${s._nOse}</td><td title="${s._nPump} OSE ${s._nPump === 1 ? 'record' : 'records'} with metered pumping in this system's name${s._nWellPump < s._nPump ? ' (' + s._nWellPump + ' matched to a supply well NMED lists)' : ''}">${s._nPump}</td>
+      <td title="${s._pumpLast ? esc(['OSE year ' + s._pumpLast + ', ' + s._nPump + ' metered OSE ' + (s._nPump === 1 ? 'record' : 'records') + '; flagged meter readings left out', ...s._pumpFlags].join('\n')) : 'No metered pumping found'}">${s._pumpAf == null ? '–' : `${s._pumpFlags.length ? '<span class="pflag" aria-label="pumping data checks">⚠</span> ' : ''}${fmt(s._pumpAf, s._pumpAf < 10 ? 1 : 0)} <small class="yr${s._pumpLast < new Date().getFullYear() - PUMP_CHECK.staleYears ? ' old' : ''}">${s._pumpLast}</small>`}</td>
       <td class="${chg > 10 ? 'up' : chg < -10 ? 'down' : ''}" title="${esc(s._pumpChgWhy)}">${s._pumpChgOdd && s._pumpChgOdd.length && chg != null ? '<span class="pflag" aria-label="includes an unusual year">⚠</span> ' : ''}${chg == null ? '–' : (chg > 0 ? '+' : '') + fmt(chg || 0) + '%'}</td>
       <td>${monCell(s)}</td>
       <td class="lvlc">${lvlCell(s)}</td>
@@ -918,13 +970,13 @@ function svgSym(shape, fill, stroke, sw){
 }
 function legendKey(){
   const r = S.f.radius, y = S.f.since, row = (sym, txt, cls) => `<div class="lg-row${cls ? ' ' + cls : ''}">${sym}<span>${txt}</span></div>`;
-  return `<div class="lg-sec">Systems <small>circle size = people served</small></div>
+  return `<button type="button" class="lg-sec lg-tog" data-lgsec="Systems" aria-expanded="true"><span class="lg-car" aria-hidden="true"></span>Systems <small>circle size = people served</small></button><div class="lg-grp" data-lggrp="Systems">
     ${row(svgSym('circle', MAPC.own, MAPC.edge, 1), 'A supply well is measured')}
     ${row(svgSym('circle', MAPC.near, MAPC.edge, 1), `Only a nearby well (within ${r} mi) is measured`)}
     ${row(svgSym('circle', MAPC.gap, MAPC.edge, 1), `No counted well within ${r} mi (none measured, or only of another depth or unit)`)}
     ${row(svgSym('circle', '#fff', MAPC.other, 1.3), 'Other system, not in the list', 'lg-other')}
     <div class="lg-note">Measured: a water-level reading in ${y} or later.</div>
-    <div class="lg-selsec"><div class="lg-sec">Selected system</div>
+    </div><div class="lg-selsec"><button type="button" class="lg-sec lg-tog" data-lgsec="Selected system" aria-expanded="true"><span class="lg-car" aria-hidden="true"></span>Selected system</button><div class="lg-grp" data-lggrp="Selected system">
     ${row(svgSym('dia', MAPC.own, '#fff', 1.4), 'Supply well with water levels')}
     ${row(svgSym('dia', '#fff', MAPC.ink, 1.6), 'Supply well or spring, no water levels')}
     ${row(svgSym('tri', MAPC.near, MAPC.edge, 1), 'Nearby well with water levels')}
@@ -932,7 +984,24 @@ function legendKey(){
     ${row(svgSym('ring', 'none', MAPC.ink, 2), 'Well in the chart')}
     ${row(svgSym('area', 'rgba(15,110,99,.1)', 'var(--accent)', 1.5), 'Service area (OSE)')}
     ${row(svgSym('dash', 'none', 'var(--muted)', 1.2), `${r} mi from the supply wells`)}
-    <div class="lg-note">Click a diamond or triangle to chart it.</div></div>`;
+    <div class="lg-note">Click a diamond or triangle to chart it.</div></div></div>`;
+}
+// Every legend section folds. A section is a button plus the group that follows it, so it works from the keyboard like any
+// button and reads as one to a screen reader; which sections are folded is kept by section name, so it survives a redraw and
+// the next visit. Folding only hides the rows - a folded section's layers stay on the map and its switches stay as they were.
+const lgShut = () => S._lgShut || (S._lgShut = store.get('swsLegendSecs', {}));
+function setLgSec(el, shut){
+  const g = el.dataset.lgsec, grp = el.parentNode.querySelector('.lg-grp[data-lggrp="' + (window.CSS && CSS.escape ? CSS.escape(g) : g) + '"]');
+  el.classList.toggle('shut', shut); el.setAttribute('aria-expanded', shut ? 'false' : 'true');
+  if(grp) grp.hidden = shut;
+  const m = lgShut(); if(shut) m[g] = 1; else delete m[g]; store.set('swsLegendSecs', m);
+}
+function wireLegendSections(root){
+  const m = lgShut();
+  root.querySelectorAll('.lg-tog').forEach(b => {
+    if(!b.dataset.wired){ b.dataset.wired = '1'; b.addEventListener('click', () => setLgSec(b, !b.classList.contains('shut'))); }
+    setLgSec(b, !!m[b.dataset.lgsec]);
+  });
 }
 function buildMap(){
   S.map = L.map('map', {preferCanvas: true, renderer: L.canvas({tolerance: TOUCH ? 12 : 3})}).setView([34.4, -106.1], 6); setTiles();
@@ -945,12 +1014,13 @@ function buildMap(){
   lg.innerHTML = `<div class="lg-head" role="button" tabindex="0" aria-expanded="${!lg.classList.contains('collapsed')}"><span>Legend and layers</span><b>${lg.classList.contains('collapsed') ? '▸' : '▾'}</b></div>
     <div class="lg-body">
       <div id="lg-key"></div>
-      ${LAYERS.map((l, i) => `${i === 0 || LAYERS[i - 1].g !== l.g ? `<div class="lg-sec">${l.g}</div>` : ''}<label title="${esc(l.tip)}"><input type="checkbox" data-lay="${l.k}"> ${l.t}${l.k === 'all' ? ' <small>(' + S.sys.length.toLocaleString() + ')</small>' : ''}<small data-n="${l.k}"></small></label>${l.k === 'wells' ? '<div class="lg-sub" id="lg-wells-key"></div>' : ''}${l.k === 'dm' ? '<div class="dmkey" title="D0 abnormally dry to D4 exceptional drought">' + DM_COLORS.map(c => `<span style="background:${c}"></span>`).join('') + '</div>' : ''}${l.k === 'whp' ? '<div class="dmkey" title="Very low to very high wildfire hazard potential">' + WHP_CLASSES.map(c => `<span style="background:rgb(${c[2].join(',')})"></span>`).join('') + '</div><div class="lg-sub" id="lg-whp-key"></div>' : ''}${l.k === 'flood' ? '<div class="lg-sub" id="lg-flood-key"></div>' : ''}${l.k === 'publands' ? '<div class="lg-sub" id="lg-sma-key"></div>' : ''}${l.k === 'prismppt' ? '<div class="dmkey" title="Driest to wettest, 6 to 50 inches a year">' + PRISM_PPT_RAMP.map(c => `<span style="background:rgb(${c.join(',')})"></span>`).join('') + '</div><div class="lg-sub" id="lg-ppt-key"></div>' : ''}${l.k === 'prismtemp' ? '<div class="dmkey" title="Coldest to hottest, 29 to 65 °F">' + PRISM_TMP_RAMP.map(c => `<span style="background:rgb(${c.join(',')})"></span>`).join('') + '</div><div class="lg-sub" id="lg-tmp-key"></div>' : ''}`).join('')}
+      ${LAYERS.map((l, i) => `${i === 0 || LAYERS[i - 1].g !== l.g ? `${i ? '</div>' : ''}<button type="button" class="lg-sec lg-tog" data-lgsec="${esc(l.g)}" aria-expanded="true"><span class="lg-car" aria-hidden="true"></span>${l.g}</button><div class="lg-grp" data-lggrp="${esc(l.g)}">` : ''}<label title="${esc(l.tip)}"><input type="checkbox" data-lay="${l.k}"> ${l.t}${l.k === 'all' ? ' <small>(' + S.sys.length.toLocaleString() + ')</small>' : ''}<small data-n="${l.k}"></small></label>${l.k === 'wells' ? '<div class="lg-sub" id="lg-wells-key"></div>' : ''}${l.k === 'dm' ? '<div class="dmkey" title="D0 abnormally dry to D4 exceptional drought">' + DM_COLORS.map(c => `<span style="background:${c}"></span>`).join('') + '</div>' : ''}${l.k === 'whp' ? '<div class="dmkey" title="Very low to very high wildfire hazard potential">' + WHP_CLASSES.map(c => `<span style="background:rgb(${c[2].join(',')})"></span>`).join('') + '</div><div class="lg-sub" id="lg-whp-key"></div>' : ''}${l.k === 'flood' ? '<div class="lg-sub" id="lg-flood-key"></div>' : ''}${l.k === 'publands' ? '<div class="lg-sub" id="lg-sma-key"></div>' : ''}${l.k === 'prismppt' ? '<div class="dmkey" title="Driest to wettest, 6 to 50 inches a year">' + PRISM_PPT_RAMP.map(c => `<span style="background:rgb(${c.join(',')})"></span>`).join('') + '</div><div class="lg-sub" id="lg-ppt-key"></div>' : ''}${l.k === 'prismtemp' ? '<div class="dmkey" title="Coldest to hottest, 29 to 65 °F">' + PRISM_TMP_RAMP.map(c => `<span style="background:rgb(${c.join(',')})"></span>`).join('') + '</div><div class="lg-sub" id="lg-tmp-key"></div>' : ''}`).join('')}</div>
     </div>`;
   $('map').appendChild(lg);
   L.DomEvent.disableClickPropagation(lg); L.DomEvent.disableScrollPropagation(lg);
   const head = lg.querySelector('.lg-head'), toggle = () => { const shut = lg.classList.toggle('collapsed'); head.querySelector('b').textContent = shut ? '▸' : '▾'; head.setAttribute('aria-expanded', String(!shut)); store.set('swsLegendShut', shut); };
   head.addEventListener('click', toggle); head.addEventListener('keydown', e => { if(e.key === 'Enter' || e.key === ' '){ e.preventDefault(); toggle(); } });
+  wireLegendSections(lg);
   document.querySelectorAll('input[data-lay]').forEach(inp => { inp.checked = !!S.f.lay[inp.dataset.lay]; inp.addEventListener('change', () => {
     const k = inp.dataset.lay; S.f.lay[k] = inp.checked;
     document.querySelectorAll('input[data-lay="' + k + '"]').forEach(o => { o.checked = inp.checked; });   // the same layer may have a switch in another panel
@@ -1386,7 +1456,7 @@ function renderWellsLayer(){
 }
 function renderMapSystems(){
   S.layers.sys.clearLayers(); renderWellsLayer();
-  const key = $('lg-key'); if(key) key.innerHTML = legendKey();
+  const key = $('lg-key'); if(key){ key.innerHTML = legendKey(); wireLegendSections(key); }
   const wk = $('lg-wells-key'); if(wk) wk.innerHTML = `${svgSym('tri', MAPC.near, MAPC.edge, 1)}in ${S.f.since} or later ${svgSym('tri', MAPC.old, 'none', 0)}older`;
   const show = new Set(S.rows.map(s => s.id));
   // every other system as a quiet layer underneath, when switched on (and the selected one always)
@@ -1860,8 +1930,8 @@ function nextSteps(sys){
     out['Infrastructure'].push(tx(`<b>Watch</b> water level in ${well}: no action yet; check it again at the next reading.`, `Nivel del agua en <b>vigilancia</b> en ${well}: no hace falta actuar todavía; revíselo en la próxima lectura.`));
   if(sys.wells.length === 1) out['Infrastructure'].push(tx(`One source on record (NMED): a failure or a falling water level leaves no backup. WaterTAP: ${EWS}.`, `Una sola fuente registrada (NMED): una falla o un nivel del agua en descenso deja al sistema sin respaldo. WaterTAP: ${EWS}.`));
   const sd = storageDays(sys);
-  if(sd) out['Infrastructure'].push(tx(`Storage holds <b>${sdTxt(sd)}</b> of average use (NMED's ${fmt(sys.store_gal)} gallons over the average metered day of ${sd.year}${sd.partial ? `; only ${sys._nPump} of ${sys.wells.length} supply wells are metered, so real use is higher and the days fewer` : ''}). WaterTAP shows days of storage too.`,
-      `El almacenamiento alcanza para <b>${sdTxt(sd)}</b> de uso promedio (los ${fmt(sys.store_gal)} galones de NMED entre el día promedio medido de ${sd.year}${sd.partial ? `; solo ${sys._nPump} de ${sys.wells.length} pozos de suministro tienen medidor, así que el uso real es mayor y los días son menos` : ''}). WaterTAP también muestra los días de almacenamiento.`));
+  if(sd) out['Infrastructure'].push(tx(`Storage holds <b>${sdTxt(sd)}</b> of average use (NMED's ${fmt(sys.store_gal)} gallons over the average metered day of ${sd.year}${sd.partial ? `; only ${sys._nWellPump} of ${sys.wells.length} supply wells are metered, so real use is higher and the days fewer` : ''}). WaterTAP shows days of storage too.`,
+      `El almacenamiento alcanza para <b>${sdTxt(sd)}</b> de uso promedio (los ${fmt(sys.store_gal)} galones de NMED entre el día promedio medido de ${sd.year}${sd.partial ? `; solo ${sys._nWellPump} de ${sys.wells.length} pozos de suministro tienen medidor, así que el uso real es mayor y los días son menos` : ''}). WaterTAP también muestra los días de almacenamiento.`));
   else if(sys.store_gal) out['Infrastructure'].push(tx(`Storage: ${fmt(sys.store_gal)} gallons (NMED); with no metered pumping, the days it lasts can't be worked out here.`, `Almacenamiento: ${fmt(sys.store_gal)} galones (NMED); sin bombeo medido, aquí no se puede calcular cuántos días dura.`));
   // capacity building and planning: use
   const q = stateGpcdQ(), CP = wt('Conservation Planning');
@@ -1906,16 +1976,17 @@ async function renderRcac(sys){
   const parts = [];
   try{
     const idx = await rcacRegions(), hit = idx.by.get(String(sys.id).toUpperCase()) || [];
-    // RCAC's record carries its own name for the system. Where that shares no real word with what NMED calls this PWS ID,
-    // say so rather than letting RCAC's name stand as if it were this system: at least one of its records does disagree.
+    // NMED is the authority on what a PWS ID is called: it issues the ID and the name together. RCAC carries its own name for
+    // the system, and where that shares no real word with NMED's, NMED's name is the one this tool shows and RCAC's is reported
+    // as RCAC's label for the effort, not as this system's name. At least one RCAC record does disagree (NM3504021).
     const nmedWords = new Set(String(sys.name || '').toLowerCase().replace(/[^a-z0-9 ]+/g, ' ').split(/\s+/).filter(w => w.length > 3 && !RCAC_STOP.has(w)));
     const odd = hit.filter(h => { const w = String(h.PublicSyst || '').toLowerCase().replace(/[^a-z0-9 ]+/g, ' ').split(/\s+/)
       .filter(x => x.length > 3 && !RCAC_STOP.has(x)); return w.length && !w.some(x => nmedWords.has(x)); });
     if(hit.length){
       parts.push(`<div class="find">${tx(`RCAC lists this system in <b>${hit.map(h => esc(h.group)).join('</b>, <b>')}</b>, ${hit.length === 1 ? 'a regionalization effort' : 'regionalization efforts'} it maps in New Mexico. Regionalization is systems joining up to share an operator, a source, billing or a board.`,
         `RCAC incluye este sistema en <b>${hit.map(h => esc(h.group)).join('</b>, <b>')}</b>, ${hit.length === 1 ? 'un esfuerzo de regionalización' : 'esfuerzos de regionalización'} que mapea en Nuevo México. La regionalización es que varios sistemas se unan para compartir un operador, una fuente, la facturación o una junta.`)}</div>`);
-      odd.forEach(h => parts.push(`<p class="hint">${tx(`RCAC's record for that effort names the system <b>${esc(h.PublicSyst)}</b>, which is not what NMED calls ${esc(sys.id)} (<b>${esc(sys.name)}</b>). The PWS ID is RCAC's; check it before relying on the link.`,
-        `El registro de RCAC para ese esfuerzo nombra al sistema <b>${esc(h.PublicSyst)}</b>, que no es como NMED llama a ${esc(sys.id)} (<b>${esc(sys.name)}</b>). El ID de PWS es el de RCAC; verifíquelo antes de confiar en el vínculo.`)}</p>`));
+      odd.forEach(h => parts.push(`<p class="hint">${tx(`RCAC labels that effort's system <b>${esc(h.PublicSyst)}</b>. NMED, which issues the ID, records ${esc(sys.id)} as <b>${esc(sys.name)}</b>, and that is the name used throughout this tool. Treat RCAC's as its own label for the effort, and check the ID before relying on the link.`,
+        `RCAC etiqueta al sistema de ese esfuerzo como <b>${esc(h.PublicSyst)}</b>. NMED, que emite el ID, registra ${esc(sys.id)} como <b>${esc(sys.name)}</b>, y ese es el nombre que se usa en toda esta herramienta. Trate el de RCAC como su propia etiqueta del esfuerzo, y verifique el ID antes de confiar en el vínculo.`)}</p>`));
     } else {
       parts.push(`<p class="hint">${tx(`This system is not in RCAC's New Mexico regionalization layers (${idx.groups} efforts mapped). That means only that RCAC has not mapped it, not that joining up is off the table.`,
         `Este sistema no está en las capas de regionalización de Nuevo México de RCAC (${idx.groups} esfuerzos mapeados). Eso solo significa que RCAC no lo ha mapeado, no que unirse quede descartado.`)}</p>`);
@@ -1954,7 +2025,7 @@ function boardSheetHtml(sys){
     <div class="b-boxes">
       ${box(tx('Water level', 'Nivel del agua'), lv ? `<span class="lv ${lv}">${lvWord(lv)}</span>` : '–', w ? `${esc(w.name)} · ${tx('latest reading', 'última lectura')} ${esc(L.last || w.last)}${(() => { const T = S.status && S.ref === L.i ? S.status.trend : null; if(!T) return ''; const r = NMW.risingRate(T.slope); return ` · ${tx('trend', 'tendencia')} ${T.from}–${T.to}: ${r > 0 ? '+' : ''}${fmt(r, 2)} ${tx('ft/yr (+ = rising)', 'pies/año (+ = subiendo)')}${T.p > TREND_P ? tx(', not significant', ', no significativa') : ''}`; })()}` : tx('no well with water-level readings', 'ningún pozo con lecturas del nivel del agua'))}
       ${box(tx('Drought', 'Sequía'), esc(dmTxt), `${tx('U.S. Drought Monitor', 'Monitor de Sequía de EE. UU.')}${droughtDate() ? tx(', map of ', ', mapa del ') + droughtDate() : ''}${un ? ` · ${esc(USDM.names[usdmA])}: ${fmt(un.pct[1], 0)}% ${tx('in D1 or worse, week of', 'en D1 o peor, semana del')} ${un.date}` : ''}`)}
-      ${box(tx('Pumping', 'Bombeo'), sys._pumpAf == null ? '–' : fmt(sys._pumpAf, 1) + tx(' AF', ' acre-pies'), sys._pumpAf == null ? tx('no metered pumping found', 'no se encontró bombeo medido') : `${sys._pumpLast}${fullyMetered(sys) ? '' : tx(` (${sys._nPump} of ${sys.wells.length} wells metered)`, ` (${sys._nPump} de ${sys.wells.length} pozos con medidor)`)}${sys._gpcd ? ' · ' + fmt(sys._gpcd) + tx(' gal/person/day', ' gal/persona/día') : ''}${sys._pumpChg != null ? ' · ' + (sys._pumpChg > 0 ? '+' : '') + fmt(sys._pumpChg) + tx('% vs earlier years', '% frente a años anteriores') : ''}${sd ? tx(' · storage ', ' · almacenamiento: ') + sdTxt(sd) + tx(' of use', ' de uso') : ''}`)}
+      ${box(tx('Pumping', 'Bombeo'), sys._pumpAf == null ? '–' : fmt(sys._pumpAf, 1) + tx(' AF', ' acre-pies'), sys._pumpAf == null ? tx('no metered pumping found', 'no se encontró bombeo medido') : `${sys._pumpLast}${fullyMetered(sys) ? '' : tx(` (${sys._nWellPump} of ${sys.wells.length} wells metered${sys._nPump > sys._nWellPump ? `, ${sys._nPump} meters in all` : ''})`, ` (${sys._nWellPump} de ${sys.wells.length} pozos con medidor${sys._nPump > sys._nWellPump ? `, ${sys._nPump} medidores en total` : ''})`)}${sys._gpcd ? ' · ' + fmt(sys._gpcd) + tx(' gal/person/day', ' gal/persona/día') : ''}${sys._pumpChg != null ? ' · ' + (sys._pumpChg > 0 ? '+' : '') + fmt(sys._pumpChg) + tx('% vs earlier years', '% frente a años anteriores') : ''}${sd ? tx(' · storage ', ' · almacenamiento: ') + sdTxt(sd) + tx(' of use', ' de uso') : ''}`)}
     </div>
     ${img || `<p class="b-note">${tx('Open the Water levels tab before printing to include the chart.', 'Abra la pestaña Niveles de agua antes de imprimir para incluir la gráfica.')}</p>`}
     <h2>${tx("Next steps (WaterTAP's four groups)", 'Próximos pasos (los cuatro grupos de WaterTAP)')}</h2>
@@ -2238,8 +2309,8 @@ function renderDetail(){
   <div class="card">
     <h3>Metered pumping (OSE)<span class="spacer"></span>${sys._pumpYrs.size ? '<button class="btn mini noprint" data-png="pump-canvas" title="Save the chart">PNG</button> <button class="btn mini noprint" id="pump-csv">Pumping (CSV)</button>' : ''}</h3>
     ${pumpYrs.length ? `<div class="chartbox short"><canvas id="pump-canvas"></canvas></div>
-      <p class="hint">Diversion-meter totals by OSE accounting year from the State Engineer's NMWRRS reports, for the ${sys._nPump} of ${sys.wells.length} supply wells whose matched OSE record has meter readings, with the meter readings the OSE Meter Harvester flags as bad left out (see the checks below)${S.partialYr && pumpYrs.includes(S.partialYr) ? `; ${S.partialYr} is a partial year` : ''}. ⚠ marks years with flagged readings. Gallons per person per day uses NMED's population served. Change: ${esc(sys._pumpChg == null ? sys._pumpChgWhy || 'too few years' : (sys._pumpChg > 0 ? '+' : '') + fmt(sys._pumpChg) + '%, ' + sys._pumpChgWhy)}.</p>`
-      : `<p class="hint" style="margin:0">No metered pumping was found for this system's matched OSE records.${sys._nOse < sys.wells.length ? ' Some supply wells have no matched OSE record; accepting the right one in the Overview tab adds its meter readings.' : ''}</p>`}
+      <p class="hint">Diversion-meter totals by OSE accounting year from the State Engineer's NMWRRS reports, for the ${sys._nPump} OSE ${sys._nPump === 1 ? 'record' : 'records'} with meter readings that OSE holds in this system's name${sys._nWellPump < sys._nPump ? ' (' + sys._nWellPump + ' of them matched to a supply well NMED lists, the rest recorded by OSE under the system\'s own name)' : ''}, with the meter readings the OSE Meter Harvester flags as bad left out (see the checks below)${S.partialYr && pumpYrs.includes(S.partialYr) ? `; ${S.partialYr} is a partial year` : ''}. ⚠ marks years with flagged readings. Gallons per person per day uses NMED's population served. Change: ${esc(sys._pumpChg == null ? sys._pumpChgWhy || 'too few years' : (sys._pumpChg > 0 ? '+' : '') + fmt(sys._pumpChg) + '%, ' + sys._pumpChgWhy)}.</p>${podsCountedHtml(sys)}`
+      : `<p class="hint" style="margin:0">No metered pumping was found for this system's matched OSE records.${sys._nOse < sys.wells.length ? ' Some supply wells have no matched OSE record; accepting the right one in the Overview tab adds its meter readings.' : ''}</p>${podsCountedHtml(sys)}`}
   </div>
   ${waterRightsHtml(sys)}
   ${pumpYrs.length ? stateCmpHtml(sys) : ''}${pumpCmpHtml(sys)}${pumpYrs.length ? pumpChecksHtml(sys) : ''}
@@ -2437,7 +2508,9 @@ const PUMP_MEASURES = [
 // the reference groups: the project's scope statewide, and the system's own EPA size class (community systems)
 const SIZE_RANGE = {'very small': '25–500 people', small: '501–3,300 people', medium: '3,301–10,000 people', large: '10,001–100,000 people', 'very large': 'over 100,000 people'};
 // every supply well (not counting surface-water intakes) has a metered, matched OSE record: its gallons per person are not understated
-const fullyMetered = s => { const n = s.wells.filter(w => w.water !== 'SW').length; return n > 0 && s._nPump >= n; };
+// every supply well has a meter of its own. Deliberately the per-well count, not the POD count: a system can have more
+// metered PODs than supply wells (extra PODs OSE records under its name), and that is not the same as nothing being left out.
+const fullyMetered = s => { const n = s.wells.filter(w => w.water !== 'SW').length; return n > 0 && s._nWellPump >= n; };
 const REF_GROUPS = {
   scope: {t: 'all small and very small community systems (up to 3,300 people)', test: s => s.type === 'C' && s.pop <= SCOPE_POP},
   full: {t: 'small and very small community systems with every supply well metered (nothing left out of the total)', test: s => s.type === 'C' && s.pop <= SCOPE_POP && fullyMetered(s)},
@@ -2487,7 +2560,7 @@ function stateCmpHtml(sys){
       <li>"Higher than 72%" means 72% of the systems in that group have a lower figure. The groups are statewide, whatever is chosen in the left panel; the Summary tab compares the systems listed with the state.</li></ul></details></div>`;
 }
 function pumpChecksHtml(sys){
-  const yrs = [...sys._pumpYrs.keys()].sort((a, b) => a - b), pods = sys.wells.map(w => w._ose).filter(o => o && o.pump);
+  const yrs = [...sys._pumpYrs.keys()].sort((a, b) => a - b), pods = sysPods(sys).filter(o => o && o.pump);
   const minor = {}; pods.forEach(o => Object.entries(o.anom_minor || {}).forEach(([k, n]) => { minor[k] = (minor[k] || 0) + n; }));
   const A = sys._anoms, fixed = sys._pumpFixed;
   const flagsHtml = sys._pumpFlags.length ? `<ul class="checks-found">${sys._pumpFlags.map(f => `<li>${esc(f)}</li>`).join('')}</ul>` : '<p class="hint" style="margin:4px 0 0">Nothing found: no flagged readings in the last six years, a recent last year and a plausible use per person.</p>';
@@ -2516,9 +2589,25 @@ function pumpQcCsv(list){
   });
   return rows;
 }
+// which meters make up the total, and why each one counts: the reading is only checkable if the system can see its own PODs
+function podsCountedHtml(sys){
+  const pods = sysPods(sys).filter(o => (o.pump || []).length), ties = podTies(sys);
+  if(!pods.length && !ties.length) return '';
+  const row = o => {
+    const R = pumpRows(o), last = R[R.length - 1];
+    return `<tr><td class="m">${esc(o.pod)}</td><td>${o._how === 'well' ? tx('matched to ', 'enlazado a ') + esc(o._well || '') :
+      `<span title="${esc(tx('OSE records this point of diversion under this system\'s name. It is not NMED\'s own supply well, so it is counted from the owner on the OSE record.', 'La OSE registra este punto de desvío a nombre de este sistema. No es un pozo de suministro de NMED, así que se cuenta por el titular del registro de la OSE.'))}">${tx('OSE owner names this system', 'el titular en la OSE nombra a este sistema')}</span>${o.owner ? ' <small>' + esc(o.owner) + '</small>' : ''}`}</td>
+      <td class="m">${R.length}</td><td class="m">${last ? last.y : '–'}</td></tr>`;
+  };
+  const tieHtml = ties.map(t => `<p class="hint warn" style="margin:4px 0 0">${tx(
+    `OSE's <b>${esc(t.pod)}</b> is owned by "${esc(t.owner || '')}", which fits this system and ${esc(t.sys.filter(x => x.id !== sys.id).map(x => x.name).join(', '))} equally well. Its ${t.af} years of readings are <b>not</b> counted here, because they could as easily be the other system's. Check the OSE record and accept it on the Overview tab if it is this system's.`,
+    `El <b>${esc(t.pod)}</b> de la OSE está a nombre de "${esc(t.owner || '')}", que encaja igual de bien con este sistema y con ${esc(t.sys.filter(x => x.id !== sys.id).map(x => x.name).join(', '))}. Sus ${t.af} años de lecturas <b>no</b> se cuentan aquí, porque podrían ser del otro sistema. Revise el registro de la OSE y acéptelo en la pestaña Panorama si es de este sistema.`)}</p>`).join('');
+  return `${pods.length ? `<details class="how noprint" style="margin-top:6px"><summary>${tx('Which meters make up the total', 'Qué medidores componen el total')} (${pods.length})</summary>
+    <div class="scroll-x" tabindex="0" role="region" aria-label="${esc(tx('Meters counted (table, scrolls sideways)', 'Medidores contados (tabla, se desplaza de lado)'))}"><table class="wells mini-t"><thead><tr><th>${tx('OSE record', 'Registro de la OSE')}</th><th>${tx('Why it counts', 'Por qué cuenta')}</th><th>${tx('Years', 'Años')}</th><th>${tx('Latest', 'Último')}</th></tr></thead><tbody>${pods.map(row).join('')}</tbody></table></div></details>` : ''}${tieHtml}`;
+}
 function renderPumping(sys){
   const cv = $('pump-canvas'); if(!cv) return;
-  const yrs = [...sys._pumpYrs.keys()].sort((a, b) => a - b), pods = sys.wells.map(w => w._ose).filter(o => o && o.pump), flagYr = new Set([...sys._anoms.map(a => a.y), ...sys._pumpOdd.keys()]);
+  const yrs = [...sys._pumpYrs.keys()].sort((a, b) => a - b), pods = sysPods(sys).filter(o => o && o.pump), flagYr = new Set([...sys._anoms.map(a => a.y), ...sys._pumpOdd.keys()]);
   const pal = ['#0f6e63', '#2f7fc1', '#c1652f', '#6b4fa0', '#c9a227', '#1d8fb0', '#7e2418', '#485245'], muted = cssv('--muted'), ink = cssv('--ink-2'), ink1 = cssv('--ink-1');
   const ds = pods.map((o, k) => { const m = new Map(pumpRows(o).map(r => [r.y, r.cln != null ? r.cln : r.rep])); return {type: 'bar', label: o.pod, data: yrs.map(y => m.get(y) || 0), backgroundColor: pal[k % pal.length], stack: 'p', yAxisID: 'y', order: 2}; });
   if(sys.pop > 0) ds.push({type: 'line', label: 'Gallons per person per day', data: yrs.map(y => y === S.partialYr ? null : sys._pumpYrs.get(y) * 325851 / 365 / sys.pop), borderColor: ink1, backgroundColor: ink1, pointRadius: 3, borderWidth: 1.5, yAxisID: 'g', order: 1, spanGaps: true});
@@ -2775,7 +2864,7 @@ function precipCsv(){
 function pumpCsv(sys){
   const rows = [['# system', sys.id, sys.name, 'population', sys.pop], ['# cleaned_af leaves out the meter readings the OSE Meter Harvester flags as bad for totals; as_reported_af is OSE\'s Year/Amount table'],
     ['ose_pod', 'supply_well', 'ose_year', 'as_reported_af', 'cleaned_af', 'flagged_readings', 'partial_year']];
-  sys.wells.forEach(w => { const o = w._ose; if(o && o.pump) pumpRows(o).forEach(r => rows.push([o.pod, w.name, r.y, r.rep, r.cln, (o.anom || []).filter(a => a[1] === r.y).map(a => anomName(a[0])).join('; '), r.y === S.partialYr ? 'yes' : ''])); });
+  sysPods(sys).forEach(o => { if(o && o.pump) pumpRows(o).forEach(r => rows.push([o.pod, o._well, r.y, r.rep, r.cln, (o.anom || []).filter(a => a[1] === r.y).map(a => anomName(a[0])).join('; '), r.y === S.partialYr ? 'yes' : ''])); });
   downloadCsv(`pumping_${sys.id}.csv`, rows);
 }
 
@@ -2881,7 +2970,7 @@ function usdmCsv(){
 
 // ---- exports and printing ----------------------------------------------------------------------------------------------------
 function listCsv(){
-  const rows = [['pws_id', 'system_name', 'candidate', 'system_type', 'mutual_domestic', 'county', 'city', 'population', 'size_class', 'storage_gal', 'supply_wells', 'supply_wells_with_ose_record', 'supply_wells_with_metered_pumping',
+  const rows = [['pws_id', 'system_name', 'candidate', 'system_type', 'mutual_domestic', 'county', 'city', 'population', 'size_class', 'storage_gal', 'supply_wells', 'supply_wells_with_ose_record', 'supply_wells_with_metered_pumping', 'metered_ose_records_counted',
     'pumped_af_last_complete_year', 'pumping_year', 'gallons_per_person_per_day', 'pumping_change_pct_last3_vs_prior3', 'pumping_change_basis', 'pumping_checks', 'flagged_meter_readings', 'monitoring', 'supply_wells_with_water_levels', 'nearest_other_well', 'nearest_other_well_source', 'nearest_other_well_mi', 'nearest_other_well_last_reading', 'nearest_other_well_depth_ft', 'supply_well_depths_ft', 'nearby_wells_left_out_different_depth',
     'chart_well', 'water_level_now', 'level_trend_ft_per_yr_plus_rising', 'trend_category_of_depth', 'drought_monitor', 'drought_monitor_date', 'monitoring_radius_mi', 'measured_in_or_after', 'nearby_depth_within_pct', 'supply_well_geologic_units', 'nearest_other_well_geologic_unit', 'nearest_other_well_counted_by', 'nearby_wells_left_out_different_unit', 'nearby_wells_not_counted_unknown_depth', 'gpcd_higher_than_pct_of_nm_small_community', 'pumping_change_higher_than_pct_of_nm_small_community', 'gpcd_higher_than_pct_of_fully_metered_systems', 'water_level_now_from', 'water_level_now_check', 'measured_wells_not_counted',
     'water_rights_af_per_yr', 'water_rights_counted', 'supply_wells_with_water_rights', 'pumped_pct_of_water_rights', 'water_right_files', 'water_planning_region', 'ose_declared_basin', 'ose_regulation_areas',
@@ -3047,7 +3136,7 @@ function periodChange(L, wells, o){
 // metered pumping in a set of years, on the meters that reported in every one of them (so meters added or dropped don't read as a change)
 function pumpIn(sys, years){
   if(years.some(y => y === S.partialYr)) return null;
-  const pods = sys.wells.map(w => w._ose).filter(o => o && o.pump).map(o => new Map(pumpRows(o).map(r => [r.y, r.cln != null ? r.cln : r.rep])))
+  const pods = sysPods(sys).filter(o => o && o.pump).map(o => new Map(pumpRows(o).map(r => [r.y, r.cln != null ? r.cln : r.rep])))
     .filter(m => years.every(y => m.get(y) != null));
   if(!pods.length) return null;
   return years.map(y => pods.reduce((t, m) => t + m.get(y), 0));
