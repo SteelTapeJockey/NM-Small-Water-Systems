@@ -1592,9 +1592,54 @@ function readingsOf(i){
 }
 // a well recorded under more than one source (merged by the build: within 10 m, same depth) is read from every record; a reading that
 // two sources both carry (same day, same value) is kept once
+// Ocotillo is NMBGMR's own database - the upstream that Weaver integrates - and Weaver's copy lags it. WL-0001 ends
+// 2025-02-14 with 11 readings in Weaver and 2026-10-01 with 13 here. So for a well whose record is NMBGMR's, the readings are
+// taken from both and merged; 3,805 of this tool's wells are NMBGMR.
+// Two things about this collection, both of which look like faults if you don't know them:
+//  - `manual_waterlevels` is an OGC API - EDR collection, so it answers /locations, NOT /items. Asking for /items returns
+//    400 "Invalid provider type", which reads like a broken server and is not. /queryables is unavailable for the same reason.
+//  - the locations list ignores limit and offset and returns all 2,213 at once, so it is fetched once per visit and indexed.
+// A location is CoverageJSON: times on domain.axes.t, feet and the qualifier in ranges. The qualifier wording is NMBGMR's own
+// ("Water level not affected", "Foreign substance present on the water surface") and NMW.isDisturbed already reads it.
+const OCO = 'https://ocotillo-api.newmexicowaterdata.org/ogcapi/collections/manual_waterlevels/locations';
+const OCO_DTW = 'groundwater level below ground surface', OCO_WHY = 'groundwater level reason';
+const OCO_SRC = 'NMBGMR/Ocotillo';
+let ocoIx = null;
+function ocoIndex(){            // well name -> Ocotillo's own location id, fetched once per visit
+  if(!ocoIx) ocoIx = (async () => {
+    const j = await (await fetchT(OCO + '?f=json', null, 60000)).json(), m = new Map();
+    (j.features || []).forEach(f => { const n = (f.properties || {}).name;
+      if(n != null && f.id != null) m.set(String(n).trim().toUpperCase(), f.id); });
+    if(!m.size) throw new Error('no locations');
+    return m;
+  })().catch(e => { ocoIx = null; throw e; });
+  return ocoIx;
+}
+async function loadOcotillo(id){
+  const loc = (await ocoIndex()).get(String(id).trim().toUpperCase());
+  if(loc == null) return [];     // this well is not one of NMBGMR's own: nothing to add, and not a failure
+  const j = await (await fetchT(`${OCO}/${encodeURIComponent(loc)}?f=json`, null, 45000)).json(), out = [];
+  (j.coverages || []).forEach(c => {
+    const t = ((c.domain || {}).axes || {}).t || {}, R = c.ranges || {};
+    const vals = (R[OCO_DTW] || {}).values || [], why = (R[OCO_WHY] || {}).values || [];
+    (t.values || []).forEach((ts, i) => {
+      const raw = vals[i], v = +raw, d = String(ts).slice(0, 10);
+      // the same rules as Weaver's reader: a real number, not deeper than 3,000 ft, a real date
+      if(raw == null || raw === '' || !NMW.isPlausibleDepth(v) || !/^\d{4}-\d\d-\d\d$/.test(d)) return;
+      out.push({d, v, q: why[i] || '', a: '', s: OCO_SRC});
+    });
+  });
+  return out;
+}
 async function loadReadings(i){
   const w = WL(i), recs = [[w.source, w.id], ...w.twins.map(t => [t[0], t[1]])];
-  const all = (await Promise.all(recs.map(([src, id]) => loadRecord(src, id)))).flat();
+  // Weaver for every record, and the Bureau's own copy as well for the ones that are NMBGMR's. A failure is recorded and shown
+  // on the chart, never swallowed: silently dropping Ocotillo would quietly cost the well its most recent readings.
+  const jobs = recs.map(([src, id]) => loadRecord(src, id));
+  S.ocoFail = false;
+  recs.filter(([src]) => /NMBGMR/i.test(src)).forEach(([, id]) => jobs.push(
+    loadOcotillo(id).catch(e => { console.warn('Ocotillo', id, e); S.ocoFail = true; return []; })));
+  const all = (await Promise.all(jobs)).flat();
   all.sort((a, b) => a.d < b.d ? -1 : a.d > b.d ? 1 : 0);
   const day = new Map(), out = all.filter(r => { const L = day.get(r.d) || []; if(L.some(o => o.s !== r.s && Math.abs(o.v - r.v) <= 0.05)) return false; L.push(r); day.set(r.d, L); return true; });   // only across sources
   markPumped(out); return out;
@@ -2200,6 +2245,7 @@ function renderDetail(){
     <h3>Water levels and drought triggers<span class="spacer"></span><button class="btn mini noprint" data-png="lv-canvas" title="Save the chart as an image">PNG</button></h3>
     ${refs.length ? `<div class="refpick noprint"><label for="lv-ref">Well to chart</label><select id="lv-ref">${refOpts}</select>
       ${wNow ? `<span class="ref-info"><span class="tag ${refNow.own ? 'own' : 'near'}">${refNow.own ? 'supply well' : 'nearby'}</span> ${esc(wNow.source)} · ${refNow.own ? esc(refNow.how) : dist(refNow.d) + ' away'} · ${esc(depthTxt(wNow))}${wNow.units.length ? ' · ' + esc(unitTxt(wNow.units)) : ''}${!refNow.own && DEPTH_WORD[refNow.sim] && refNow.sim !== 'unknown' ? ' · ' + DEPTH_WORD[refNow.sim] : ''} · ${fmt(wNow.n)} readings${wNow.twins.length ? ` · <b title="Records within 10 m of the same depth are one well">one well, ${wNow.twins.length + 1} records: ${esc(wNow.source)} ${esc(wNow.name)}${wNow.twins.map(t => `, ${esc(t[0])} ${esc(t[2])} (${fmt(t[3])})`).join('')}</b>` : ''}${dNow ? ` · <b class="up">recorded ${fmt(dNow.wl)} ft deep, the supply well ${fmt(dNow.sup)} ft: ${String(refNow.how).startsWith('NMBGMR lists') ? 'one of the two records is likely wrong' : 'check they are the same well'}</b>` : ''}</span>` : ''}</div>` : ''}
+    <div class="hint noprint" id="lv-src"></div>
     ${alsoHtml}
     ${depthNote(sys)}
     <div class="tools noprint">
@@ -2346,6 +2392,22 @@ function intakeForRef(sys, ref){
   const v = intakeOf(sys, w); if(v != null) return {ft: v, from: 'pump intake', short: 'Pump intake', entered: true};
   const f = floorOf(w, ref); return f ? Object.assign({entered: false}, f) : {ft: null, from: ''};
 }
+// Where this well's readings came from, and what the Bureau's own copy added over the Unified API. A reader has to be able to
+// see that, because the two disagree about how current a well is and the status is read off the most recent reading.
+function srcNote(rs){
+  const el = $('lv-src'); if(!el) return;
+  const oco = rs.filter(r => r.s === OCO_SRC), other = rs.filter(r => r.s !== OCO_SRC);
+  const last = a => a.reduce((m, r) => r.d > m ? r.d : m, '');
+  let h = '';
+  if(oco.length){
+    const lastOther = last(other), newer = lastOther ? oco.filter(r => r.d > lastOther).length : oco.length;
+    h = `${rs.length} readings. ${oco.length} come from NMBGMR's own database (Ocotillo)` +
+      (newer ? `, ${newer} of them later than anything the Unified Water Data API holds for this well (its last is ${esc(lastOther)}; this chart ends ${esc(last(rs))})` : '') +
+      '. Readings both hold are counted once.';
+  }
+  if(S.ocoFail) h += `${h ? ' ' : ''}<b>NMBGMR's own database could not be reached, so the most recent readings may be missing.</b>`;
+  el.innerHTML = h; el.hidden = !h;
+}
 async function renderLevels(){
   const sys = S.byId.get(S.sel); if(!sys) return;
   const trig = trigOf(sys.id), empty = $('lv-empty'), cv = $('lv-canvas'), stEl = $('lv-status'), trEl = $('lv-trig'), i = S.ref, token = (S.lvToken = (S.lvToken || 0) + 1);
@@ -2360,6 +2422,7 @@ async function renderLevels(){
     return; }
   clearTimeout(slow);
   if(token !== S.lvToken) return;
+  srcNote(rs);
   const series = monthly(rs, trig.dropPumped), intake = intakeForRef(sys), st = status(series, trig, intake && intake.ft);
   S.status = st; S.series = series;
   if(i === refDefault(sys)){ S.lvl.set(sys.id, lvlResult(st, i)); updateLvlCells(); }   // the list's status column agrees with this page
