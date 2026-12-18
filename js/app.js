@@ -1631,11 +1631,78 @@ async function loadOcotillo(id){
   });
   return out;
 }
+// Ocotillo's own limit is 1000 rows; asking for more returns 400 "Limit of 1000 exceeded", so every list is paged.
+// (manual_waterlevels/locations is the exception - it ignores limit and offset and returns all of them at once.)
+const OCO_ROOT = 'https://ocotillo-api.newmexicowaterdata.org/ogcapi';
+const OCO_PAGE = 1000;
+async function ocoPaged(coll){
+  const out = [];
+  for(let off = 0; ; off += OCO_PAGE){
+    const j = await (await fetchT(`${OCO_ROOT}/collections/${coll}/items?limit=${OCO_PAGE}&offset=${off}&f=json`, null, 60000)).json();
+    const fs = j.features || []; out.push(...fs);
+    if(fs.length < OCO_PAGE) break;
+  }
+  return out;
+}
+const RAD = Math.PI / 180;
+// metres between two points, on a sphere; the build uses the same figure for its own near lists
+function metresBetween(la1, lo1, la2, lo2){
+  const dla = (la2 - la1) * RAD, dlo = (lo2 - lo1) * RAD, m = Math.sin(dla / 2) ** 2 +
+    Math.cos(la1 * RAD) * Math.cos(la2 * RAD) * Math.sin(dlo / 2) ** 2;
+  return 6371008.8 * 2 * Math.atan2(Math.sqrt(m), Math.sqrt(1 - m));
+}
+// Every well NMBGMR holds that the built file does not. water-systems.js is built from Weaver alone, so a well the Bureau has
+// but Weaver has not yet taken in is missing from the tool entirely. These are added after the page is up, so they cost the
+// first paint nothing, and they arrive with the rest: depth, elevation, how many readings, first and last, trend.
+// Done here rather than in the build so a well added at the Bureau shows up without a rebuild.
+async function addOcotilloWells(){
+  // the index is the list of wells whose manual water levels can actually be fetched. water_well_summary holds 2,325 wells but
+  // manual_waterlevels/locations only 2,213: the other 175 would show a reading count here and then chart nothing, so they are
+  // left out. Their counts come from a level that is not a manual one, which is not what this tool charts.
+  const [ix, sum, tr] = await Promise.all([ocoIndex(), ocoPaged('water_well_summary'), ocoPaged('depth_to_water_trend_wells')]);
+  const trend = new Map(); tr.forEach(f => trend.set(f.id, f.properties || {}));
+  const have = new Set(); S.wl.forEach(r => { if(/NMBGMR/i.test(r[0])) have.add(String(r[1]).trim().toUpperCase()); });
+  const added = [];
+  sum.forEach(f => {
+    const q = f.properties || {}, name = String(q.name == null ? '' : q.name).trim();
+    if(!name || have.has(name.toUpperCase())) return;
+    const c = (f.geometry || {}).coordinates || [];
+    if(!isFinite(c[0]) || !isFinite(c[1])) return;
+    if(!ix.has(name.toUpperCase())) return;          // its readings cannot be fetched: see the note above
+    const t = trend.get(f.id) || {}, n = +(q.total_water_levels || t.record_count || 0);
+    if(!n) return;                                   // no readings: nothing this tool can chart
+    const num = v => (v == null || v === '' || !isFinite(+v)) ? null : +v;
+    S.wl.push([OCO_SRC, name, name, +c[1], +c[0], num(q.well_depth), n,
+      String(t.first_observation_datetime || '').slice(0, 10),
+      String(t.last_observation_datetime || q.last_water_level_datetime || '').slice(0, 10),
+      num(t.slope_ft_per_year != null ? t.slope_ft_per_year : q.water_level_trend_ft_per_year),
+      t.trend_category || null, null]);
+    have.add(name.toUpperCase()); added.push(S.wl.length - 1);
+  });
+  if(!added.length) return 0;
+  // attach them to systems the way the build does: within 5 m of a supply well it is that well, within 5 miles it is nearby
+  const NEAR_M = 5 * 1609.344, OWN_M = 5;
+  S.sys.forEach(sys => {
+    const src = (sys.wells || []).map((w, wi) => [w.lat, w.lon, wi]).filter(w => isFinite(w[0]) && isFinite(w[1]));
+    if(!src.length) return;
+    let near = null, own = null;
+    added.forEach(i => {
+      const r = S.wl[i]; let best = Infinity, bw = -1;
+      for(const [la, lo, wi] of src){ const d = metresBetween(r[3], r[4], la, lo); if(d < best){ best = d; bw = wi; } }
+      if(best > NEAR_M) return;
+      if(best <= OWN_M){ (own || (own = [])).push([i, Math.round(best * 10) / 10, 'within ' + OWN_M + ' m', bw]); }
+      else (near || (near = [])).push([i, Math.round(best)]);
+    });
+    if(own){ sys.own = (sys.own || []).concat(own); }
+    if(near){ sys.near = (sys.near || []).concat(near).sort((a, b) => a[1] - b[1]); }
+  });
+  return added.length;
+}
 async function loadReadings(i){
   const w = WL(i), recs = [[w.source, w.id], ...w.twins.map(t => [t[0], t[1]])];
   // Weaver for every record, and the Bureau's own copy as well for the ones that are NMBGMR's. A failure is recorded and shown
   // on the chart, never swallowed: silently dropping Ocotillo would quietly cost the well its most recent readings.
-  const jobs = recs.map(([src, id]) => loadRecord(src, id));
+  const jobs = recs.filter(([src]) => src !== OCO_SRC).map(([src, id]) => loadRecord(src, id));
   S.ocoFail = false;
   recs.filter(([src]) => /NMBGMR/i.test(src)).forEach(([, id]) => jobs.push(
     loadOcotillo(id).catch(e => { console.warn('Ocotillo', id, e); S.ocoFail = true; return []; })));
@@ -2245,7 +2312,6 @@ function renderDetail(){
     <h3>Water levels and drought triggers<span class="spacer"></span><button class="btn mini noprint" data-png="lv-canvas" title="Save the chart as an image">PNG</button></h3>
     ${refs.length ? `<div class="refpick noprint"><label for="lv-ref">Well to chart</label><select id="lv-ref">${refOpts}</select>
       ${wNow ? `<span class="ref-info"><span class="tag ${refNow.own ? 'own' : 'near'}">${refNow.own ? 'supply well' : 'nearby'}</span> ${esc(wNow.source)} · ${refNow.own ? esc(refNow.how) : dist(refNow.d) + ' away'} · ${esc(depthTxt(wNow))}${wNow.units.length ? ' · ' + esc(unitTxt(wNow.units)) : ''}${!refNow.own && DEPTH_WORD[refNow.sim] && refNow.sim !== 'unknown' ? ' · ' + DEPTH_WORD[refNow.sim] : ''} · ${fmt(wNow.n)} readings${wNow.twins.length ? ` · <b title="Records within 10 m of the same depth are one well">one well, ${wNow.twins.length + 1} records: ${esc(wNow.source)} ${esc(wNow.name)}${wNow.twins.map(t => `, ${esc(t[0])} ${esc(t[2])} (${fmt(t[3])})`).join('')}</b>` : ''}${dNow ? ` · <b class="up">recorded ${fmt(dNow.wl)} ft deep, the supply well ${fmt(dNow.sup)} ft: ${String(refNow.how).startsWith('NMBGMR lists') ? 'one of the two records is likely wrong' : 'check they are the same well'}</b>` : ''}</span>` : ''}</div>` : ''}
-    <div class="hint noprint" id="lv-src"></div>
     ${alsoHtml}
     ${depthNote(sys)}
     <div class="tools noprint">
@@ -2392,22 +2458,6 @@ function intakeForRef(sys, ref){
   const v = intakeOf(sys, w); if(v != null) return {ft: v, from: 'pump intake', short: 'Pump intake', entered: true};
   const f = floorOf(w, ref); return f ? Object.assign({entered: false}, f) : {ft: null, from: ''};
 }
-// Where this well's readings came from, and what the Bureau's own copy added over the Unified API. A reader has to be able to
-// see that, because the two disagree about how current a well is and the status is read off the most recent reading.
-function srcNote(rs){
-  const el = $('lv-src'); if(!el) return;
-  const oco = rs.filter(r => r.s === OCO_SRC), other = rs.filter(r => r.s !== OCO_SRC);
-  const last = a => a.reduce((m, r) => r.d > m ? r.d : m, '');
-  let h = '';
-  if(oco.length){
-    const lastOther = last(other), newer = lastOther ? oco.filter(r => r.d > lastOther).length : oco.length;
-    h = `${rs.length} readings. ${oco.length} come from NMBGMR's own database (Ocotillo)` +
-      (newer ? `, ${newer} of them later than anything the Unified Water Data API holds for this well (its last is ${esc(lastOther)}; this chart ends ${esc(last(rs))})` : '') +
-      '. Readings both hold are counted once.';
-  }
-  if(S.ocoFail) h += `${h ? ' ' : ''}<b>NMBGMR's own database could not be reached, so the most recent readings may be missing.</b>`;
-  el.innerHTML = h; el.hidden = !h;
-}
 async function renderLevels(){
   const sys = S.byId.get(S.sel); if(!sys) return;
   const trig = trigOf(sys.id), empty = $('lv-empty'), cv = $('lv-canvas'), stEl = $('lv-status'), trEl = $('lv-trig'), i = S.ref, token = (S.lvToken = (S.lvToken || 0) + 1);
@@ -2422,7 +2472,6 @@ async function renderLevels(){
     return; }
   clearTimeout(slow);
   if(token !== S.lvToken) return;
-  srcNote(rs);
   const series = monthly(rs, trig.dropPumped), intake = intakeForRef(sys), st = status(series, trig, intake && intake.ft);
   S.status = st; S.series = series;
   if(i === refDefault(sys)){ S.lvl.set(sys.id, lvlResult(st, i)); updateLvlCells(); }   // the list's status column agrees with this page
@@ -3547,6 +3596,14 @@ function init(){
     return;
   }
   try{ sessionStorage.removeItem('swsRetried'); }catch(x){}
+  // NMBGMR's own wells that the built file does not have. After start-up, so the first paint waits for nothing; the list and
+  // map are redrawn when they land. A failure leaves the page exactly as the built file has it.
+  setTimeout(() => { addOcotilloWells().then(n => { if(!n) return;
+      S.ocoAdded = n;
+      derive();                       // the per-system figures and the _near lists are built from sys.near, which just grew
+      if(S.redraw) S.redraw();
+      if(S.sel) renderDetail();       // the open system picks up its new nearby wells and chart options
+    }).catch(e => console.warn('Ocotillo wells', e)); }, 0);
 }
 function startUp(){
   applyTheme(store.get('swsTheme', window.matchMedia && matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light'));
