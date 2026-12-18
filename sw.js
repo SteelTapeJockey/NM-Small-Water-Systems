@@ -5,7 +5,10 @@
    Live readings are never replaced by an old copy just because the service is slow: the page has its own time limit and Try again
    buttons. The map and chart libraries and the fonts have a version in their address, so the kept copy is used first. Map tiles
    are left to the browser. */
-const KEEP = 'sws-v1';
+// KEEP is the cache name. Changing it makes the activate handler below delete every older cache, which is how a browser that
+// kept an older copy of the page is made to drop it. Bumped to v2 on Dec 17, 2026, when Spanish was removed: a browser
+// holding the bilingual index.html could otherwise have been served it on a slow connection, Spanish and all.
+const KEEP = 'sws-v2';
 const SLOW_MS = 8000;
 const SHELL = ['./', 'index.html', 'manifest.webmanifest', 'icons/icon-192.png'];
 const LIVE = /weaver-api\.newmexicowaterdata\.org|die-pygeoapi-|rcc-acis\.org|services\d?\.arcgis\.com|hydrowfs\.nationalmap\.gov|gis\.ose\.nm\.gov/;
