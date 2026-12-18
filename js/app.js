@@ -968,10 +968,59 @@ function wireLegendSections(root){
     setLgSec(b, !!m[b.dataset.lgsec]);
   });
 }
+// Every layer in rastPane comes from a national or CONUS-wide service, so its tiles carry Texas, Arizona, Colorado and Mexico
+// as much as New Mexico, and the page was painting all of it - precipitation worst, since PRISM covers the whole lower 48.
+// Two things keep it inside the state. Each layer gets `bounds`, so Leaflet never asks for a tile wholly outside New Mexico's
+// box, and the pane is clipped to the state's actual shape. The clip is an SVG clipPath holding the 33 counties as separate
+// subpaths: a clipPath clips to the union of its children, the counties come from one source so their shared borders match
+// exactly, and together they are the state. Coordinates are layer points - the pane's own space - so a pan needs no redraw;
+// a zoom resets that origin, so the path is rebuilt then.
+const NM_BOUNDS = L.latLngBounds([31.2, -109.2], [37.1, -102.9]);
+async function nmRings(){
+  if(S.nmRings) return S.nmRings;
+  const gj = await geo(COUNTY_URL), rings = [];
+  (gj.features || []).forEach(f => { const g = f.geometry; if(!g) return;
+    const polys = g.type === 'MultiPolygon' ? [].concat(...g.coordinates) : g.coordinates;
+    polys.forEach(r => { if(r && r.length > 3) rings.push(r); }); });
+  return (S.nmRings = rings);
+}
+function clipRasters(){
+  const pane = S.map && S.map.getPane('rastPane'); if(!pane) return;
+  const rings = S.nmRings;
+  if(!rings || !rings.length){ pane.style.clipPath = ''; return; }
+  let svg = document.getElementById('sws-clip-svg');
+  if(!svg){
+    svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+    svg.id = 'sws-clip-svg'; svg.setAttribute('width', '0'); svg.setAttribute('height', '0');
+    svg.setAttribute('aria-hidden', 'true');
+    svg.style.cssText = 'position:absolute;width:0;height:0;overflow:hidden';
+    const cp = document.createElementNS('http://www.w3.org/2000/svg', 'clipPath');
+    cp.id = 'sws-nm-clip'; cp.setAttribute('clipPathUnits', 'userSpaceOnUse');
+    cp.appendChild(document.createElementNS('http://www.w3.org/2000/svg', 'path'));
+    svg.appendChild(cp); document.body.appendChild(svg);
+  }
+  // one point per screen pixel is plenty: at low zoom the county outlines are far finer than the raster underneath
+  const z = S.map.getZoom(), step = z < 8 ? 2 : 1;
+  let d = '';
+  for(const r of rings){
+    let n = 0, px = 1e9, py = 1e9;
+    for(let i = 0; i < r.length; i++){
+      const p = S.map.latLngToLayerPoint([r[i][1], r[i][0]]);
+      const x = Math.round(p.x), y = Math.round(p.y);
+      if(i && i < r.length - 1 && Math.abs(x - px) < step && Math.abs(y - py) < step) continue;
+      d += (n++ ? 'L' : 'M') + x + ' ' + y; px = x; py = y;
+    }
+    if(n) d += 'Z';
+  }
+  svg.querySelector('path').setAttribute('d', d);
+  pane.style.clipPath = 'url(#sws-nm-clip)';
+}
 function buildMap(){
   S.map = L.map('map', {preferCanvas: true, renderer: L.canvas({tolerance: TOUCH ? 12 : 3})}).setView([34.4, -106.1], 6); setTiles();
   S.map.createPane('refPane'); S.map.getPane('refPane').style.zIndex = 350;   // reference polygons under the markers
   S.map.createPane('rastPane'); S.map.getPane('rastPane').style.zIndex = 250;   // hazard tiles under the reference polygons
+  nmRings().then(() => clipRasters()).catch(e => console.warn('state outline for clipping', e));
+  S.map.on('zoomend viewreset resize', clipRasters);
   S.layers.ref0 = L.layerGroup().addTo(S.map); S.layers.area = L.layerGroup().addTo(S.map); S.layers.wells = L.layerGroup().addTo(S.map);
   S.layers.sys = L.layerGroup().addTo(S.map); S.layers.focus = L.layerGroup().addTo(S.map); S.layers.ref = L.layerGroup().addTo(S.map);
   const lg = document.createElement('div'); lg.id = 'map-legend';
@@ -1045,18 +1094,18 @@ const ArcTiles = L.TileLayer.extend({
   }
 });
 const RASTER_DEF = {
-  whp: () => new ArcTiles(WHP_URL + '/exportImage', {}, {pane: 'rastPane', opacity: .55, maxZoom: 19,
+  whp: () => new ArcTiles(WHP_URL + '/exportImage', {}, {pane: 'rastPane', opacity: .55, maxZoom: 19, bounds: NM_BOUNDS,
     attribution: 'USDA Forest Service — Wildfire Risk to Communities'}),
-  flood: () => new ArcTiles(NFHL_URL + '/export', {layers: 'show:28'}, {pane: 'rastPane', opacity: .85, maxZoom: 19,
+  flood: () => new ArcTiles(NFHL_URL + '/export', {layers: 'show:28'}, {pane: 'rastPane', opacity: .85, maxZoom: 19, bounds: NM_BOUNDS,
     scaleWindow: NFHL_SCALE.zones, attribution: 'FEMA National Flood Hazard Layer'}),
-  floodmap: () => new ArcTiles(NFHL_URL + '/export', {layers: 'show:0'}, {pane: 'rastPane', opacity: .5, maxZoom: 19,
+  floodmap: () => new ArcTiles(NFHL_URL + '/export', {layers: 'show:0'}, {pane: 'rastPane', opacity: .5, maxZoom: 19, bounds: NM_BOUNDS,
     scaleWindow: NFHL_SCALE.mapped, attribution: 'FEMA National Flood Hazard Layer'}),
   // BLM serves these already drawn, so they are plain tiles: no scale window to work around
-  publands: () => L.tileLayer(SMA_URL + '/tile/{z}/{y}/{x}', {pane: 'rastPane', opacity: .45, maxZoom: 19,
+  publands: () => L.tileLayer(SMA_URL + '/tile/{z}/{y}/{x}', {pane: 'rastPane', opacity: .45, maxZoom: 19, bounds: NM_BOUNDS,
     attribution: 'BLM Surface Management Agency'}),
-  prismppt: () => new ArcTiles(PRISM_PPT_URL + '/exportImage', {renderingRule: PRISM_PPT_RULE}, {pane: 'rastPane', opacity: .5, maxZoom: 19,
+  prismppt: () => new ArcTiles(PRISM_PPT_URL + '/exportImage', {renderingRule: PRISM_PPT_RULE}, {pane: 'rastPane', opacity: .5, maxZoom: 19, bounds: NM_BOUNDS,
     attribution: 'PRISM Climate Group, Oregon State University, through Portland State for USDA-NRCS'}),
-  prismtemp: () => new ArcTiles(PRISM_MAP_URL + '/export', {layers: 'show:3'}, {pane: 'rastPane', opacity: .5, maxZoom: 19,
+  prismtemp: () => new ArcTiles(PRISM_MAP_URL + '/export', {layers: 'show:3'}, {pane: 'rastPane', opacity: .5, maxZoom: 19, bounds: NM_BOUNDS,
     attribution: 'PRISM Climate Group, Oregon State University, through NM EMNRD'})
 };
 // A layer can have its switch in more than one panel (counties is in the legend and in Area Filter), so the count goes to
@@ -1979,7 +2028,15 @@ const WR_OK = new Set((D.catalog && D.catalog.valid_wr) || ['PMT', 'LIC', 'DCL',
 const facTxt = c => FAC[c] || c;
 const nmwrrs = f => { const a = String(f).split('-');   // OSE file BASIN-NUMBER-SUFFIX (the suffix may hold dashes)
   return `https://nmwrrs.ose.nm.gov/ReportDispatcher?type=WRHTML&name=WaterRightSummaryHTML.jrxml&basin=${encodeURIComponent(a[0])}&nbr=${encodeURIComponent(a[1] || '')}&suffix=${encodeURIComponent(a.slice(2).join('-'))}`; };
-const dwwUrl = sys => `https://dww.water.net.env.nm.gov/NMDWW/JSP/WaterSystemDetail.jsp?tinwsys_is_number=${sys.dww}&tinwsys_st_code=NM&wsnumber=${encodeURIComponent(sys.id)}&DWWState=NM`;
+// NMED's Drinking Water Watch: the state's own page for a PWS - compliance, sampling, violations, contacts, sources.
+// The host moved (dww.water.net.env.nm.gov/NMDWW/... now redirects to dww.water.env.nm.gov/JSP/...); use the current one.
+// Half the systems here (515 of 1,027, nearly all of them non-community) have no tinwsys_is_number in our data, so for those
+// the detail page cannot be addressed directly. DWW's search takes the PWS ID and returns that one system, so every system
+// gets a working link either way: one click to the page where we have the number, two where we do not.
+const DWW = 'https://dww.water.env.nm.gov/JSP/';
+const dwwUrl = sys => sys.dww
+  ? `${DWW}WaterSystemDetail.jsp?tinwsys_is_number=${sys.dww}&tinwsys_st_code=NM`
+  : `${DWW}SearchDispatch?number=${encodeURIComponent(sys.id)}&name=&county=All&WaterSystemType=All&SourceWaterType=All&PointOfContactType=None&SampleType=null&stateclassificationcode=All&begin_date=&end_date=&action=Search+For+Water+Systems`;
 const ext = (url, label) => `<a href="${esc(url)}" target="_blank" rel="noopener">${label}</a>`;
 // the water rights on the OSE records the page uses now (a record you accept brings its own), each right once
 function rightsOf(sys){
@@ -2012,7 +2069,8 @@ function backgroundHtml(sys){
   if(sys.wpr) where.push(tx('Water planning region ') + esc(sys.wpr) + (WPR_NAMES[sys.wpr] ? ' · ' + esc(WPR_NAMES[sys.wpr]) : ''));
   if(sys.basins) where.push(tx('OSE declared groundwater basin: ') + esc(sys.basins.join(', ')));
   if(sys.rcac) where.push(tx('RCAC regionalization: ') + esc(sys.rcac));
-  if(sys.dww) where.push(ext(dwwUrl(sys), tx('NMED Drinking Water Watch')) + tx(' (compliance, sampling, violations)'));
+  where.push(ext(dwwUrl(sys), tx('NMED Drinking Water Watch')) + tx(' (compliance, sampling, violations)') +
+    (sys.dww ? '' : tx(' — opens a search for this PWS ID; click the system name there')));
   if(where.length) li(tx('Where it sits'), '<ul>' + where.map(x => `<li>${x}</li>`).join('') + '</ul>');
   if(sys.regs && sys.regs.length) li(tx('OSE water-right rules at its supply wells'), '<ul>' + sys.regs.map(i => { const r = D.regs[i] || {};
     return `<li><b>${esc(r.name)}</b>${r.type ? ' · ' + esc(r.type) : ''}${r.date ? ' · ' + esc(r.date.slice(0, 4)) : ''}${r.req ? `<small class="blk">${esc(r.req)}</small>` : ''}${r.doc ? `<small class="blk">${esc(r.doc)}</small>` : ''}</li>`; }).join('') + '</ul>');
@@ -2110,7 +2168,7 @@ function renderDetail(){
   const refNow = refs.find(r => r.i === S.ref), wNow = refNow ? WL(refNow.i) : null, dNow = refNow && refNow.own ? ownDiff(refNow) : null;
   const pumpYrs = [...sys._pumpYrs.keys()].sort((a, b) => a - b);
   const dmTxt = sys._dm == null ? (S.droughtErr ? 'not reachable' : 'loading…') : sys._dm < 0 ? 'none this week' : 'D' + sys._dm + ' ' + DM_NAMES[sys._dm];
-  $('panel-head').innerHTML = `<div class="ph"><div><h2>${esc(sys.name)}</h2><div class="sub">${esc(sys.id)} · ${esc([sys.city, sys.county + ' County'].filter(Boolean).join(', '))}${sys.office ? ' · NMED ' + esc(sys.office) : ''}${sys.type !== 'C' ? ' · ' + esc(TYPE_NAMES[sys.type] || sys.type) + ' system' : ''}${TM.has(sys.id) ? ' · Thornburg Monitoring' : ''}${cands().has(sys.id) ? ' · candidate' : ''}</div></div>
+  $('panel-head').innerHTML = `<div class="ph"><div><h2>${esc(sys.name)}</h2><div class="sub">${ext(dwwUrl(sys), esc(sys.id) + ' \u2197')} · ${esc([sys.city, sys.county + ' County'].filter(Boolean).join(', '))}${sys.office ? ' · NMED ' + esc(sys.office) : ''}${sys.type !== 'C' ? ' · ' + esc(TYPE_NAMES[sys.type] || sys.type) + ' system' : ''}${TM.has(sys.id) ? ' · Thornburg Monitoring' : ''}${cands().has(sys.id) ? ' · candidate' : ''}</div></div>
       <div class="spacer"></div><div class="acts noprint"><button class="btn small ${cands().has(sys.id) ? 'on' : ''}" id="btn-cand" title="Mark this system for the project's shortlist of candidate systems (kept in this browser)">${cands().has(sys.id) ? '★ Candidate' : '☆ <span class="dsk">Add to candidates</span><span class="mob-t">Candidate</span>'}</button>
         <button class="btn small" id="btn-board" title="One printed page for a board or council: the three statuses, the water-level chart, next steps, where to get help, and room for notes">Board<span class="dsk"> summary</span></button>
         <button class="btn small" id="btn-print" title="A printable summary of every tab (or save it as a PDF from the print dialog); it doubles as a data review for the operator">Print<span class="dsk"> summary</span></button>

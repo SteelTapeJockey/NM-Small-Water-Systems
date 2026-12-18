@@ -752,3 +752,10 @@ table.wells td a.m{color:var(--accent);}
 #help-body .h-start h3 .linkbtn{font-size:12px; font-weight:400; margin-left:8px;}
 @media (max-width:900px){ .wel-grid{grid-template-columns:1fr;} }
 @media (max-width:600px){ #wel-body{font-size:14px; padding:2px 14px 12px;} .wel-foot{padding:10px 14px calc(14px + env(safe-area-inset-bottom));} .wel-foot .btn{flex:1;} .wel-foot .chk{flex-basis:100%;} }
+
+/* the PWS ID in the panel header is a link to NMED's Drinking Water Watch page for that system: the state's own record of it.
+   Styled as the ID still, not as a blue link, so the header reads as before; the arrow and the underline on hover say it opens. */
+#panel-head .sub a{color:inherit; text-decoration:none; border-bottom:1px dotted currentColor;}
+#panel-head .sub a:hover{color:var(--ink-1); border-bottom-style:solid;}
+#panel-head .sub a:focus-visible{outline:2px solid var(--accent); outline-offset:2px;}
+@media print{ #panel-head .sub a{border-bottom:0;} }
