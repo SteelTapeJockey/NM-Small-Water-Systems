@@ -21,7 +21,6 @@ Keep the folder structure as it is. `index.html` loads the other files by their 
 | `css/style.css` | Styles (the same tokens as the Groundwater Chemistry and Hydrograph explorers) | yes |
 | `js/app.js` | All of the tool's code | yes |
 | `js/nm-water-methods.js`, `tools/nm_water_methods.py` | The rules shared by all the NM water apps: which readings count (disturbed readings, jumps and likely pumped winter readings left out; artesian depths kept), water years, Nov–Feb winters, yearly values (median of monthly means), the trend test, matched wells and + = rising. Same files in every app; don't edit them here | yes / no |
-| `js/i18n-es.js`, `js/i18n-es-help.js` | The Spanish version (the ES / EN button in the header, or `?lang=es` in the address): a table of labels and patterns swapped in as the page draws, and the Spanish Help. Next steps, Where to get help and the Board summary are written in both languages in `app.js` (`tx()`), using WaterTAP's own Spanish names for its groups and tasks. The detailed "how it's made" method notes are still English. When you add or change a label, add its Spanish to `i18n-es.js`; text with no entry simply shows in English. | no |
 | `data/water-systems.js` | Systems, their supply wells and OSE records, metered pumping, and the wells with water-level readings at and around each system | yes |
 | `data/thornburg-network.js` | The Thornburg Monitoring network: PWS IDs of the project's own monitored systems (edited by hand; empty for now) | yes |
 | `data/project-decisions.js` | Shared decisions: candidates, well matches, pump intake depths and triggers, saved from the page (empty until someone saves theirs) | yes |
@@ -81,8 +80,7 @@ The data file is a script rather than `.json` so the page also works when opened
   rules missed them. It matched 16 wells in 14 systems (Corona, El Creston, Estancia, Hillsboro, La Joya, La Lama, Madrid, Magdalena,
   Pendaries, Pie Town, Quemado, Reserve, Santa Clara, Sun Valley). Five wells listed under a system but 300 m or more from its supply
   wells (Pendaries WL-0054 to WL-0056, Questa QU-004, Truth or Consequences HS-002) stay nearby wells under the usual rules.
-- **Welcome card (Dec 12):** opens each time the tool opens (how to use it, what a system's page holds, tips, help and data, in
-  English or Spanish) until **Don't show this when the tool opens** is ticked (`swsWelcomeOff` in the browser's storage). **Show the
+- **Welcome card (Dec 12):** opens each time the tool opens (how to use it, what a system's page holds, tips, help and data) until **Don't show this when the tool opens** is ticked (`swsWelcomeOff` in the browser's storage). **Show the
   welcome card** at the top of Help reopens it; unticking the box there brings it back at start-up.
 - **Public Water Data Catalog datasets (Dec 11):** from the catalog of 16,186 public map layers (Cris Morton, Data Services, Sept 2026),
   the ones that bear on small water systems and drought, checked live. `tools/catalog_context.py` (run by the build after
@@ -210,7 +208,12 @@ Built into `data/water-systems.js` (rebuild after each OSE meter harvest):
 - **County and HUC-10 boundaries** (Esri, USGS Watershed Boundary Dataset): the county and watershed each system sits in.
 - **OSE service-area outlines** and the **NMBGMR Collaborative Water Level Network**. The network's OSE well IDs link a supply well's OSE
   record to its water-level readings.
-- **NM Unified Water Data API:** every well with water-level readings within 5 miles of a system, with its record dates and trend.
+- **NM Unified Water Data API (Weaver)** and **NMBGMR's own database (Ocotillo):** every well with water-level readings within 5 miles
+  of a system, with its record dates and trend. Weaver integrates Ocotillo and runs behind it, so NMBGMR wells Weaver does not yet hold
+  are taken from Ocotillo (only those whose manual water levels Ocotillo can serve). Ocotillo's `manual_waterlevels` is an EDR
+  collection: it answers `/locations`, not `/items`; its other collections page at 1,000 rows.
+- **Pumping by owner:** besides the OSE record matched to each supply well, every metered OSE record whose owner names the system is
+  counted (`assign_pods_by_owner`); a record two systems fit equally well is left for review.
 - **Yearly water levels** (`data/levels-annual.js`, `tools/build_levels.py`): the same wells' readings, read in bulk. Readings
   qualified as pumping or affected are left out, and so are readings that jump from the well's own record and readings more
   than 25 ft (and 4 robust SDs) below the well's usual Nov–Feb winter level, the same rules as the page and the other NM water
@@ -221,7 +224,8 @@ Built into `data/water-systems.js` (rebuild after each OSE meter harvest):
 
 Fetched live when the page is used:
 
-- Each water-level well's readings, from the NM Unified Water Data API: when you open a well, and a few at a time for the list's
+- Each water-level well's readings, from the NM Unified Water Data API and, for NMBGMR wells, NMBGMR's own database, merged (a
+  reading held by both counts once): when you open a well, and a few at a time for the list's
   **Level now** column.
 - This week's U.S. Drought Monitor map, and PRISM precipitation (RCC-ACIS).
 

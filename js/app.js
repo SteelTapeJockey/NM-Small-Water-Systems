@@ -3533,21 +3533,21 @@ function welcomeHtml(){
   ${sec(tx('How to use it'), [
     tx(`${b('Choose where')} in the left panel (${b('Choose')} on a phone): ${b('Area Filter')} picks counties, watersheds, or an area you draw or upload; ${b('Data Filters')} narrows by name, size, monitoring, drought and pumping.`),
     tx(`${b('Pick a system')} in the ${b('Systems')} list or on the map.`),
-    tx(`${b('Read its tabs')}: ${b('Overview')}, ${b('Water levels')}, ${b('Drought')} and ${b('Pumping')}. ${b('Summary')} covers every system listed.`),
+    tx(`${b('Read its tabs')}: ${b('Overview')}, ${b('Water levels')}, ${b('Precipitation')}, ${b('Pumping')} and ${b('System support')}. ${b('Summary')} covers every system listed. The system's PWS ID at the top of its page opens NMED's Drinking Water Watch record.`),
     tx(`${b('Print or share')}: ${b('Board summary')} prints one page for a board or council; ${b('Copy link')} shares exactly what you see.`)], true)}
   ${sec(tx('What a system\'s page holds'), [
-    tx(`${b('Status and drought triggers')}: the latest water level against the well's own normal range, with Watch, Warning and Critical levels you can set with the operator.`),
-    tx(`${b('Drought')}: this week's Drought Monitor and its history since 2000, precipitation since 1895 and how closely the well follows it, and drought impacts reported in the county.`),
-    tx(`${b('Pumping and water rights')}: metered pumping by year with data checks, gallons per person per day, and the OSE water rights beside it.`),
+    tx(`${b('Status and drought triggers')}: the latest water level against the well's own normal range, with Watch, Warning and Critical levels you can set with the operator. Readings come from the NM Unified Water Data API and NMBGMR's own database together, so a well is as current as either.`),
+    tx(`${b('Precipitation')}: this week's Drought Monitor and its history since 2000, precipitation since 1895 and how closely the well follows it, and drought impacts reported in the county.`),
+    tx(`${b('Pumping and water rights')}: metered pumping by year from every OSE record in the system's name, with data checks, gallons per person per day, and the OSE water rights beside it.`),
     tx(`${b('Wells and background')}: supply wells matched to OSE records and to wells with water levels; wildfire, colonias, funding projects, aquifer tests and inactive sources.`),
-    tx(`${b('System support')}: what the findings point to in WaterTAP's terms, where to get help, RCAC in New Mexico and NM Rural Water Association programs.`)])}
+    tx(`${b('System support')}: the Thornburg Foundation's water work behind this tool, what the findings point to in WaterTAP's terms, where to get help, RCAC in New Mexico and NM Rural Water Association programs.`)])}
   ${sec(tx('Tips'), [
     tx(`${b('Map · Data · Side by side')} at the top changes the layout. On a phone, the bar at the bottom switches between Choose, Map and Data.`),
-    tx(`${b('Legend and layers')} on the map is grouped: systems and wells, drought, wildfire (perimeters and the Forest Service hazard rating), flood (FEMA zones and where FEMA has mapped), and community and boundaries. Hover a layer for a short reading, click for the details.`),
+    tx(`${b('Legend and layers')} on the map: systems, the selected system, map layers, drought, wildfire, flood (FEMA), climate (PRISM), and land and boundaries. Click a section's heading to fold it; every layer has its own switch. Hover a layer for a short reading, click for the details. Layers from national services are cut to New Mexico.`),
     tx(`Hover over a label, or press and hold it on a phone, to see what it means.`),
     tx(`${b('Your choices')} (candidates, accepted matches, triggers, notes) stay in this browser; ${b('Save as file')} under the Systems list shares them.`),
     tx(`${b('CSV downloads')} under the Systems list: the screening table, well matches and pumping checks for every system listed.`),
-    tx(`${b('ES')} switches to Spanish; the round button switches light and dark.`)])}
+    tx(`The round button at the top switches light and dark.`)])}
   ${sec(tx('Help and data'), [
     tx(`The ${b('?')} button at the top opens the full Help: search it, and read how each status, trigger and check is worked out, and its limits.`),
     tx(`Data: NMED Drinking Water Bureau sources; the State Engineer's well records, meter reports and water rights; water levels from the NM Unified Water Data API (NMBGMR, USGS and others); the U.S. Drought Monitor; PRISM precipitation; and datasets from the Public Water Data Catalog.`),
@@ -3580,7 +3580,7 @@ function setupWelcome(){
       const f = [...$('welcome-modal').querySelectorAll('button, input, a[href], [tabindex="0"]')].filter(x => x.offsetParent !== null);
       if(f.length && e.shiftKey && document.activeElement === f[0]){ e.preventDefault(); f[f.length - 1].focus(); }
       else if(f.length && !e.shiftKey && document.activeElement === f[f.length - 1]){ e.preventDefault(); f[0].focus(); } } });
-  // the link in Help (the Spanish Help replaces the body, so it's found by delegation)
+  // the link in Help, found by delegation so it works however the Help body is rebuilt
   $('help-body').addEventListener('click', e => { if(e.target.closest('#wel-open')){ e.preventDefault(); $('help-modal').classList.add('hidden'); openWelcome(); } });
   if(!store.get('swsWelcomeOff', false) && !matchMedia('print').matches) openWelcome();
 }
