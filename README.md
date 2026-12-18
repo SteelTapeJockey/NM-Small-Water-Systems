@@ -206,6 +206,8 @@ Built into `data/water-systems.js` (rebuild after each OSE meter harvest):
 - **OSE meter harvest** (`OSE_Meter_Harvester/OSE_statewide`): metered pumping by OSE accounting year (diversion meters only), the
   harvester's meter-reading screening (`anomalies.csv`, `readings.csv`, `meters.csv`), and screen intervals.
 - **County and HUC-10 boundaries** (Esri, USGS Watershed Boundary Dataset): the county and watershed each system sits in.
+  On the page, HUC-8 subbasins and HUC-10 watersheds are also map layers, read live from the USGS Watershed Boundary Dataset
+  (`wbd/MapServer` layers 4 and 5, every unit touching New Mexico, simplified to about 100 m) and cut at the state line.
 - **OSE service-area outlines** and the **NMBGMR Collaborative Water Level Network**. The network's OSE well IDs link a supply well's OSE
   record to its water-level readings.
 - **NM Unified Water Data API (Weaver)** and **NMBGMR's own database (Ocotillo):** every well with water-level readings within 5 miles

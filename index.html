@@ -18,7 +18,7 @@
 <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.css">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link href="https://fonts.googleapis.com/css2?family=Spectral:ital,wght@0,400;0,500;0,600;0,700;1,400&family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600&display=swap" rel="stylesheet">
-<link rel="stylesheet" href="css/style.css?v=2026-12-17h">
+<link rel="stylesheet" href="css/style.css?v=2026-12-18c">
 </head>
 <body>
 
@@ -67,11 +67,12 @@
         <div class="sec">County</div>
         <select class="field" id="a-county" aria-label="County"><option value="">Add a county…</option></select>
         <label class="chk"><input type="checkbox" data-lay="counties"> Show all county boundaries <small id="lay-n-counties"></small></label>
-        <div hidden><!-- HUC-8 is set aside for now (user, Nov 30); the code still uses these -->
-        <select class="field" id="a-huc8" aria-label="HUC-8 subbasin"><option value="">Add a subbasin…</option></select>
-        <label class="chk"><input type="checkbox" data-lay="huc8"> Show all HUC-8 subbasins <small id="lay-n-huc8"></small></label></div>
+        <div hidden><!-- HUC-8 as an area choice is set aside (user, Nov 30); its map layer is below and in the legend -->
+        <select class="field" id="a-huc8" aria-label="HUC-8 subbasin"><option value="">Add a subbasin…</option></select></div>
         <div class="sec">HUC-10 watershed <span class="sec-note">(USGS Watershed Boundary Dataset)</span></div>
         <select class="field" id="a-huc10" aria-label="HUC-10 watershed"><option value="">Add a watershed…</option></select>
+        <label class="chk"><input type="checkbox" data-lay="huc10"> Show all HUC-10 watersheds <small id="lay-n-huc10"></small></label>
+        <label class="chk"><input type="checkbox" data-lay="huc8"> Show all HUC-8 subbasins <small id="lay-n-huc8"></small></label>
         <div class="sec">Your own boundary</div>
         <label class="btn wide" for="a-file" tabindex="0">Upload a boundary</label><input type="file" id="a-file" multiple accept=".geojson,.json,.kml,.kmz,.zip,.shp,.prj,.dbf,.shx,.cpg,.csv,.txt,.wkt,.gpx" hidden>
         <p class="hint">KML, KMZ, GeoJSON, a shapefile (the .zip, or the .shp and .prj together), CSV (longitude and latitude columns, or a WKT column), WKT or GPX. Longitude/latitude, UTM or NM State Plane.</p>
@@ -216,7 +217,7 @@
   <li><b>On a phone or a narrow tablet</b> (900 px wide or less) the page shows one view at a time: <b>Choose</b> (area and filters), <b>Map</b> and <b>Data</b> (the list, the Summary and the system's tabs), from the bar at the bottom. Tapping a system on the map selects it and shows its name at the foot of the map, with <b>Details</b> to open its tabs; tapping a well charts it. <b>Copy link</b>, <b>Reset all</b> and the data dates are under ⋯ at the top. Wide tables scroll sideways, and in the list the system names stay in place.</li>
   <li><b>Notes by touch:</b> on a touch screen, the notes that show on hover with a mouse show in a bubble: tap a value, label or column heading, or press and hold a button or a row (where a tap does something). Tap anywhere to close it.</li>
   <li><b>Install it on a phone:</b> on an iPhone or iPad, open the site in Safari, tap Share, then <b>Add to Home Screen</b>. On Android, open it in Chrome, tap ⋮, then <b>Install app</b> (or <b>Add to Home screen</b>). It then opens full screen like an app, named "SWS Drought". The data still comes live from the sources, so it needs a connection; the last view opened is kept for when the signal drops.</li>
-  <li><b>Map:</b> circles are systems, coloured by monitoring and sized by people served; diamonds are the selected system's supply wells (filled blue when they have water-level readings); triangles are other wells with readings. The legend explains each symbol and holds a switch for every layer, in sections &mdash; Systems, Selected system, Map layers, Drought, Wildfire, Flood (FEMA), Climate (PRISM), and Land and boundaries &mdash; each of which folds when you click its heading (a folded section's layers stay on). It turns on every system, service areas, the wells with water levels within the chosen distance of the systems listed (it follows the distance as you change it), this week's Drought Monitor, county outlines and the rest. Layers that come from national services (flood, wildfire hazard, public lands, PRISM) are cut to New Mexico's boundary. The chosen area is outlined in black. Basemap at the top right.</li>
+  <li><b>Map:</b> circles are systems, coloured by monitoring and sized by people served; diamonds are the selected system's supply wells (filled blue when they have water-level readings); triangles are other wells with readings. The legend explains each symbol and holds a switch for every layer, in sections &mdash; Systems, Selected system, Map layers, Drought, Wildfire, Flood (FEMA), Climate (PRISM), and Land and boundaries (counties, HUC-8 subbasins and HUC-10 watersheds among them) &mdash; each of which folds when you click its heading (a folded section's layers stay on). It turns on every system, service areas, the wells with water levels within the chosen distance of the systems listed (it follows the distance as you change it), this week's Drought Monitor, county outlines and the rest. Layers that come from national services (flood, wildfire hazard, public lands, PRISM, the watershed outlines) are cut to New Mexico's boundary. A watershed's popup gives its size, the systems with supply wells in it, this week's Drought Monitor for a HUC-10, and <b>Choose as the area</b>, which does the same as picking it in Area Filter. The chosen area is outlined in black. Basemap at the top right.</li>
   <li><b>Charts:</b> the time charts line up and share one hover line; each has a PNG button and a CSV of its figures. Each card has a "How to read this" note.</li>
 </ul>
 </details>
@@ -315,6 +316,6 @@
 <script src="https://cdnjs.cloudflare.com/ajax/libs/pako/2.1.0/pako.min.js"></script>
 <script src="data/usdm.js?v=202612120954"></script>
 <script src="js/nm-water-methods.js?v=1.0.0"></script>
-<script src="js/app.js?v=2026-12-18b"></script>
+<script src="js/app.js?v=2026-12-18c"></script>
 </body>
 </html>

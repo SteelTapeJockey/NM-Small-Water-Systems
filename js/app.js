@@ -109,7 +109,7 @@ const S = {sys: D ? D.systems : [], byId: new Map(), wl: D ? D.wl : [], sel: nul
   f: loadFilters()};
 // the systems are chosen in the left panel: one area (where) and the filters (which); the right panel shows them
 function defaultFilters(){ return {q: '', kind: 'small', mdw: false, size: '', type: '', office: '', pump: '', cand: false, radius: 2, since: 2020, depthTol: 30, unk: false, geo: true, monOff: [], dmOff: [], lvlOff: [], areas: [],
-  basemap: 'terrain', lay: {all: false, areas: false, wells: false, dm: false, counties: false, huc8: false, fires: false, whp: false, flood: false, floodmap: false, publands: false, colonias: false, basins: false, regs: false}}; }
+  basemap: 'terrain', lay: {all: false, areas: false, wells: false, dm: false, counties: false, huc8: false, huc10: false, fires: false, whp: false, flood: false, floodmap: false, publands: false, colonias: false, basins: false, regs: false}}; }
 function loadFilters(){
   const f = Object.assign(defaultFilters(), store.get('swsFilt', {}) || {}, {q: ''}), d = defaultFilters();
   if(!f.lay || typeof f.lay !== 'object') f.lay = d.lay;
@@ -894,7 +894,7 @@ async function loadBoundary(fileList){
 const LAYERS = [   // reference layers in the legend, in groups; state in S.f.lay
   {g: 'Map layers', k: 'all', t: 'All public water systems', tip: 'Every system, not only those listed; click any of them for its page'},
   {g: 'Map layers', k: 'areas', t: 'Service areas (OSE)', tip: 'The State Engineer\'s outlines of public water system service areas'},
-  {g: 'Map layers', k: 'wells', t: 'Wells with water levels near the systems listed', tip: 'Every well with water-level readings in the NM Unified Water Data API within the distance chosen in Data Filters of a listed system\'s supply wells; it follows that distance'},
+  {g: 'Map layers', k: 'wells', t: 'Wells with water levels near the systems listed', tip: 'Every well with water-level readings in the NM Unified Water Data API or NMBGMR\'s own database within the distance chosen in Data Filters of a listed system\'s supply wells; it follows that distance'},
   {g: 'Drought', k: 'dm', t: 'Drought Monitor this week', tip: 'U.S. Drought Monitor, the current week'},
   {g: 'Wildfire', k: 'fires', t: 'Wildfire perimeters, last five years', tip: 'NIFC fire perimeters in New Mexico for the last five years, and this year\'s current perimeters (through NMED); hover a fire for its name, click it for its details'},
   {g: 'Wildfire', k: 'whp', t: 'Wildfire hazard potential (USFS)', tip: 'Forest Service Wildfire Hazard Potential 2024: how hard a fire here would be to manage, in five classes. Hover for the class under the pointer, click for the class and what surrounds the point'},
@@ -907,8 +907,10 @@ const LAYERS = [   // reference layers in the legend, in groups; state in S.f.la
   {g: 'Land and boundaries', k: 'colonias', t: 'Colonias (HUD)', tip: 'HUD colonia boundaries (through NMED); colonias qualify for set-aside infrastructure funding'},
   {g: 'Land and boundaries', k: 'basins', t: 'OSE declared groundwater basins', tip: 'The groundwater basins the State Engineer has declared, where new wells need an OSE permit'},
   {g: 'Land and boundaries', k: 'regs', t: 'OSE water-right regulation areas', tip: 'Critical management areas, well limits and other OSE rules for new appropriations and transfers'},
-  {g: 'Land and boundaries', k: 'counties', t: 'County boundaries', tip: 'Every county outline. The same switch is in Area Filter; either one works'}
-];   // HUC-8 outlines are set aside for now; the switch is hidden in Area & search
+  {g: 'Land and boundaries', k: 'counties', t: 'County boundaries', tip: 'Every county outline. The same switch is in Area Filter; either one works'},
+  {g: 'Land and boundaries', k: 'huc8', t: 'HUC-8 subbasins', tip: 'USGS Watershed Boundary Dataset subbasins that reach into New Mexico, cut at the state line. Hover for the name and code; click for its size, the systems in it, and to choose it as the area'},
+  {g: 'Land and boundaries', k: 'huc10', t: 'HUC-10 watersheds', tip: 'USGS Watershed Boundary Dataset watersheds that reach into New Mexico, cut at the state line. Hover for the name and code; click for its size, the systems in it, this week\'s Drought Monitor, and to choose it as the area'}
+];
 const RASTER_LAYERS = ['whp', 'flood', 'floodmap', 'publands', 'prismppt', 'prismtemp'];   // drawn as tiles by the publishing agency, not as polygons
 function setTiles(){
   const k0 = S.f.basemap || 'terrain', k = k0 === 'light' && document.documentElement.dataset.theme === 'dark' ? 'dark' : k0;
@@ -988,10 +990,11 @@ async function nmRings(){
     polys.forEach(r => { if(r && r.length > 3) rings.push(r); }); });
   return (S.nmRings = rings);
 }
+const CLIP_PANES = ['rastPane', 'hucPane'];   // every pane whose layers come from national services
 function clipRasters(){
-  const pane = S.map && S.map.getPane('rastPane'); if(!pane) return;
+  const panes = S.map ? CLIP_PANES.map(n => S.map.getPane(n)).filter(Boolean) : []; if(!panes.length) return;
   const rings = S.nmRings;
-  if(!rings || !rings.length){ pane.style.clipPath = ''; return; }
+  if(!rings || !rings.length){ panes.forEach(p => { p.style.clipPath = ''; }); return; }
   let svg = document.getElementById('sws-clip-svg');
   if(!svg){
     svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
@@ -1017,15 +1020,62 @@ function clipRasters(){
     if(n) d += 'Z';
   }
   svg.querySelector('path').setAttribute('d', d);
-  pane.style.clipPath = 'url(#sws-nm-clip)';
+  panes.forEach(p => { p.style.clipPath = 'url(#sws-nm-clip)'; });
 }
+// Leaflet gives each map pane its own canvas, and only the topmost canvas ever receives the pointer. The system circles' canvas
+// (overlayPane, z 400) covers the whole map, so every reference layer drawn under it in its own pane - fires, basins, colonias,
+// regulation areas, RCAC, the watersheds - looked interactive in code and answered no real hover or click. This canvas passes
+// the pointer down: when nothing of its own is under it, the canvases below are asked in z order, and the first one with a
+// layer there gets the hover or the click. A pane cut to New Mexico (CLIP_PANES) answers only inside the state.
+// Built as a subclass so its handlers are the ones Leaflet binds when the canvas is added.
+const PassCanvas = L.Canvas.extend({
+  _below(){
+    const m = this._map; if(!m) return [];
+    return Object.values(m._paneRenderers || {}).filter(r => r !== this && r instanceof L.Canvas && r._map && r._container)
+      .map(r => [r, +(getComputedStyle(r._container.parentNode).zIndex) || 0]).sort((a, b) => b[1] - a[1]).map(x => x[0]);
+  },
+  _inNM(p){
+    const path = document.querySelector('#sws-nm-clip path'); if(!path || !path.getAttribute('d')) return true;
+    try{ return path.isPointInFill(new DOMPoint(p.x, p.y)); }catch(e){ return true; }
+  },
+  _hitIn(r, p){
+    if(r !== this && CLIP_PANES.includes(r.options.pane) && !this._inNM(p)) return null;
+    let c = null; for(let o = r._drawFirst; o; o = o.next){ const l = o.layer; if(l.options.interactive && l._containsPoint(p)) c = l; }
+    return c;
+  },
+  _onClick(e){
+    if(this._map){
+      const p = this._map.mouseEventToLayerPoint(e);
+      if(!this._hitIn(this, p)) for(const r of this._below()){ const l = this._hitIn(r, p);
+        if(l){ if(!(e.type === 'click' && this._map._draggableMoved(l))) r._fireEvent([l], e); return; } }
+    }
+    L.Canvas.prototype._onClick.call(this, e);
+  },
+  _onMouseMove(e){
+    L.Canvas.prototype._onMouseMove.call(this, e);
+    const m = this._map; if(!m || m.dragging.moving() || m._animatingZoom) return;
+    const now = Date.now(); if(this._passT && now - this._passT < 30) return; this._passT = now;
+    const p = m.mouseEventToLayerPoint(e); let taken = !!this._hitIn(this, p), any = false;
+    for(const r of this._below()){
+      const l = taken ? null : this._hitIn(r, p);
+      if(l !== r._hoveredLayer){ if(r._hoveredLayer) r._fireEvent([r._hoveredLayer], e, 'mouseout'); r._hoveredLayer = l || null; if(l) r._fireEvent([l], e, 'mouseover'); }
+      if(l){ r._fireEvent([l], e); taken = any = true; }
+    }
+    L.DomUtil[any || this._hoveredLayer ? 'addClass' : 'removeClass'](this._container, 'leaflet-interactive');
+  },
+  _handleMouseOut(e){
+    L.Canvas.prototype._handleMouseOut.call(this, e);
+    if(e && e.type === 'mouseout' && this._map) this._below().forEach(r => { if(r._hoveredLayer){ r._fireEvent([r._hoveredLayer], e, 'mouseout'); r._hoveredLayer = null; } });
+  }
+});
 function buildMap(){
-  S.map = L.map('map', {preferCanvas: true, renderer: L.canvas({tolerance: TOUCH ? 12 : 3})}).setView([34.4, -106.1], 6); setTiles();
+  S.map = L.map('map', {preferCanvas: true, renderer: new PassCanvas({tolerance: TOUCH ? 12 : 3})}).setView([34.4, -106.1], 6); setTiles();
   S.map.createPane('refPane'); S.map.getPane('refPane').style.zIndex = 350;   // reference polygons under the markers
   S.map.createPane('rastPane'); S.map.getPane('rastPane').style.zIndex = 250;   // hazard tiles under the reference polygons
+  S.map.createPane('hucPane'); S.map.getPane('hucPane').style.zIndex = 300;     // watershed outlines over the tiles, under the reference polygons
   nmRings().then(() => clipRasters()).catch(e => console.warn('state outline for clipping', e));
   S.map.on('zoomend viewreset resize', clipRasters);
-  S.layers.ref0 = L.layerGroup().addTo(S.map); S.layers.area = L.layerGroup().addTo(S.map); S.layers.wells = L.layerGroup().addTo(S.map);
+  S.layers.ref0 = L.layerGroup().addTo(S.map); S.layers.huc = L.layerGroup().addTo(S.map); S.layers.area = L.layerGroup().addTo(S.map); S.layers.wells = L.layerGroup().addTo(S.map);
   S.layers.sys = L.layerGroup().addTo(S.map); S.layers.focus = L.layerGroup().addTo(S.map); S.layers.ref = L.layerGroup().addTo(S.map);
   const lg = document.createElement('div'); lg.id = 'map-legend';
   if(store.get('swsLegendShut', $('map').offsetWidth < 620)) lg.classList.add('collapsed');   // folded by default on a narrow map
@@ -1384,6 +1434,49 @@ async function hazardPopup(ll){
   if(pop.isOpen()) pop.setContent(out.join('') || `<div class="pop-row">${tx('Nothing to read here.')}</div>`);
 }
 
+// ---- HUC-8 subbasins and HUC-10 watersheds as layers -----------------------------------------------------------------------
+// USGS Watershed Boundary Dataset, every unit that touches New Mexico (85 HUC-8s, 575 HUC-10s). Simplified to about 100 m
+// (maxAllowableOffset), which keeps HUC-10 near 2 MB instead of failing outright at full detail. Many cross into Arizona,
+// Colorado, Texas and Mexico, so they sit in hucPane, which is cut to the state like rastPane; PassCanvas lets them answer
+// the pointer only inside it.
+const HUC_DEF = {
+  huc8:  {layer: 4, field: 'huc8',  word: 'HUC-8 subbasin',  style: {color: '#1d4f8a', weight: 2.2, opacity: .85, fill: true, fillOpacity: 0}},
+  huc10: {layer: 5, field: 'huc10', word: 'HUC-10 watershed', style: {color: '#3a7fc4', weight: 1.1, opacity: .8, dashArray: '5 3', fill: true, fillOpacity: 0}}
+};
+const hucUrl = d => WBD + d.layer + '/query?' + new URLSearchParams({where: "states LIKE '%NM%'", outFields: d.field + ',name,states,areasqkm',
+  outSR: '4326', f: 'geojson', geometryPrecision: '4', maxAllowableOffset: '0.001'});
+function hucPop(k, p){
+  const d = HUC_DEF[k], code = String(p[d.field] || ''), km = +p.areasqkm;
+  const here = S.sys.filter(s => k === 'huc10' ? s.huc10 === code : (s.huc10 || '').startsWith(code)), listed = here.filter(s => S.rows.includes(s)).length;
+  const other = String(p.states || '').split(',').map(x => x.trim()).filter(x => x && x !== 'NM');
+  let h = `<b>${esc(p.name || d.word)}</b><div class="pop-sub">${d.word} ${esc(code)}</div>`;
+  if(k === 'huc10' && huc8Names[code.slice(0, 8)]) h += `<div class="pop-row">In the ${esc(huc8Names[code.slice(0, 8)])} subbasin (HUC-8 ${esc(code.slice(0, 8))})</div>`;
+  if(isFinite(km) && km > 0) h += `<div class="pop-row">${fmt(Math.round(km))} km² (${fmt(Math.round(km / 2.58999))} mi²)${other.length ? ' · also in ' + esc(other.join(', ')) : ''}</div>`;
+  h += `<div class="pop-row">${here.length ? `${here.length} public water ${here.length === 1 ? 'system' : 'systems'} with supply wells here${listed !== here.length ? `, ${listed} of them listed now` : ''}` : 'No public water system has its supply wells here'}</div>`;
+  if(k === 'huc10' && USDM && USDM.c[code]){ const n = usdmNow(code);
+    h += `<div class="pop-row">Drought Monitor this week: ${n.cat >= 0 ? `D${n.cat} ${esc(DM_NAMES[n.cat])} or worse over at least half the area` : 'less than half the area abnormally dry or worse'}</div>`; }
+  return h + `<button type="button" class="pop-btn" data-huc-area="${k}:${esc(code)}">Choose as the area</button>`;
+}
+async function renderHucs(token){
+  const g = S.layers.huc; if(!g) return;
+  g.clearLayers();
+  for(const k of ['huc10', 'huc8']){
+    if(!S.f.lay[k]){ layNote(k); continue; }
+    layNote(k, '(loading…)');
+    try{
+      const d = HUC_DEF[k], gj = await geo(hucUrl(d)); if(token !== S.layToken) return;
+      if(k === 'huc8') (gj.features || []).forEach(f => { const p = f.properties || {}; if(p.huc8 && p.name) huc8Names[p.huc8] = p.name; });
+      L.geoJSON(gj, {pane: 'hucPane', bubblingMouseEvents: false, style: () => d.style, onEachFeature: (f, l) => {
+        const p = f.properties || {};
+        l.bindTooltip(`<b>${esc(p.name || d.word)}</b> · ${d.word.split(' ')[0]} ${esc(p[d.field] || '')}<span class="tip-more">click for more</span>`, {sticky: true});
+        l.bindPopup(() => hucPop(k, p), {className: 'sws-pop', maxWidth: 300, autoPan: true});
+        l.on('mouseover', () => l.setStyle({weight: d.style.weight + 1.6, fillOpacity: .07, fillColor: d.style.color}));
+        l.on('mouseout', () => l.setStyle(d.style));
+      }}).addTo(g);
+      layNote(k, '(' + (gj.features || []).length.toLocaleString() + ')');
+    }catch(e){ console.warn(k, e); layNote(k, '(not reachable)'); }
+  }
+}
 async function renderLayers(){
   const g = S.layers.ref0, token = (S.layToken = (S.layToken || 0) + 1); g.clearLayers();
   $('map-legend').classList.toggle('all-on', !!S.f.lay.all);
@@ -1391,7 +1484,7 @@ async function renderLayers(){
   const set = layNote;
   if(S.f.lay.areas){ let n = 0; S.sys.forEach(s => (s.area || []).forEach(r => { n++; L.polygon(r.map(p => [p[1], p[0]]), {pane: 'refPane', color: accent, weight: 1, fillOpacity: .05, interactive: false}).addTo(g); })); set('areas', '(' + S.sys.filter(s => s.area).length + ')'); } else set('areas');
   if(S.f.lay.dm){ if(S.drought) S.drought.forEach(f => f.rings.length && L.polygon(f.rings.map(r => r.map(p => [p[1], p[0]])), {pane: 'refPane', stroke: false, fillColor: DM_COLORS[f.dm], fillOpacity: .32, interactive: false}).addTo(g)); set('dm', S.drought ? '(' + droughtDate() + ')' : '(loading…)'); } else set('dm');
-  for(const [k, url, label, col] of [['counties', COUNTY_URL, 'NAME', ink], ['huc8', HUC8_URL, 'name', '#2f7fc1']]){
+  for(const [k, url, label, col] of [['counties', COUNTY_URL, 'NAME', ink]]){
     if(!S.f.lay[k]){ set(k); continue; }
     set(k, '(loading…)');
     try{ const gj = await geo(url); if(token !== S.layToken) return;
@@ -1446,7 +1539,7 @@ async function renderLayers(){
     const res = await Promise.allSettled(c.urls.map(u => geo(u))); if(token !== S.layToken) return;
     let n = 0;
     res.forEach(r => { if(r.status !== 'fulfilled') return; n += (r.value.features || []).length;
-      L.geoJSON(r.value, {pane: 'refPane', style: c.style, onEachFeature: (f, l) => {
+      L.geoJSON(r.value, {pane: 'refPane', bubblingMouseEvents: false, style: c.style, onEachFeature: (f, l) => {
         const pr = f.properties || {};
         l.bindTooltip(esc(c.tip(pr)) + (c.pop ? '<span class="tip-more">' + tx('click for more') + '</span>' : ''), {sticky: true});
         if(c.pop) l.bindPopup(() => c.pop(pr), {className: 'sws-pop', maxWidth: 300, autoPan: true});
@@ -1455,6 +1548,7 @@ async function renderLayers(){
   }
   renderRasters();
   renderWellsLayer();
+  renderHucs(token);
 }
 // the wells within the chosen distance of the listed systems' supply wells (all of them, counted or not), redrawn when the distance,
 // the year or the systems listed change
@@ -1522,6 +1616,10 @@ function setupLayout(){
   // the ⋯ menu (phones): copy link, reset all
   const more = $('more-toggle'), closeMore = () => { document.body.classList.remove('more-open'); more.setAttribute('aria-expanded', 'false'); };
   more.addEventListener('click', e => { e.stopPropagation(); const on = document.body.classList.toggle('more-open'); more.setAttribute('aria-expanded', String(on)); });
+  // "Choose as the area" in a watershed's popup: the same as picking it in Area Filter
+  document.addEventListener('click', e => { const b = e.target.closest('[data-huc-area]'); if(!b) return;
+    const [k, v] = b.dataset.hucArea.split(':'); if(!v || S.f.areas.some(a => a.k === k && a.v === v)) return;
+    addArea({k, v}); if(S.map) S.map.closePopup(); });
   document.addEventListener('click', e => { if(document.body.classList.contains('more-open') && (!e.target.closest('#top-acts') || e.target.closest('button'))) closeMore(); });
   document.addEventListener('keydown', e => { if(e.key === 'Escape') closeMore(); });
   $('pk-open').addEventListener('click', () => mview('panel'));
@@ -3543,7 +3641,7 @@ function welcomeHtml(){
     tx(`${b('System support')}: the Thornburg Foundation's water work behind this tool, what the findings point to in WaterTAP's terms, where to get help, RCAC in New Mexico and NM Rural Water Association programs.`)])}
   ${sec(tx('Tips'), [
     tx(`${b('Map · Data · Side by side')} at the top changes the layout. On a phone, the bar at the bottom switches between Choose, Map and Data.`),
-    tx(`${b('Legend and layers')} on the map: systems, the selected system, map layers, drought, wildfire, flood (FEMA), climate (PRISM), and land and boundaries. Click a section's heading to fold it; every layer has its own switch. Hover a layer for a short reading, click for the details. Layers from national services are cut to New Mexico.`),
+    tx(`${b('Legend and layers')} on the map: systems, the selected system, map layers, drought, wildfire, flood (FEMA), climate (PRISM), and land and boundaries (counties, HUC-8 subbasins, HUC-10 watersheds, public lands and more). Click a section's heading to fold it; every layer has its own switch. Hover a layer for a short reading, click for the details. Layers from national services are cut to New Mexico.`),
     tx(`Hover over a label, or press and hold it on a phone, to see what it means.`),
     tx(`${b('Your choices')} (candidates, accepted matches, triggers, notes) stay in this browser; ${b('Save as file')} under the Systems list shares them.`),
     tx(`${b('CSV downloads')} under the Systems list: the screening table, well matches and pumping checks for every system listed.`),

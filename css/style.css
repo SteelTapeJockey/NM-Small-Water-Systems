@@ -759,3 +759,8 @@ table.wells td a.m{color:var(--accent);}
 #panel-head .sub a:hover{color:var(--ink-1); border-bottom-style:solid;}
 #panel-head .sub a:focus-visible{outline:2px solid var(--accent); outline-offset:2px;}
 @media print{ #panel-head .sub a{border-bottom:0;} }
+
+/* a button inside a map popup: "Choose as the area" on a watershed */
+.sws-pop .pop-btn{margin-top:7px; padding:4px 10px; font:inherit; font-size:12px; font-weight:600; color:var(--ink-1); background:var(--surface-2, var(--surface-1)); border:1px solid var(--border); border-radius:6px; cursor:pointer;}
+.sws-pop .pop-btn:hover{border-color:var(--accent);}
+.sws-pop .pop-btn:focus-visible{outline:2px solid var(--accent); outline-offset:2px;}
