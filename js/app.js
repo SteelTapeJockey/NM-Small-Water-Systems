@@ -323,7 +323,11 @@ const podTies = sys => podIndex().ties.filter(t => t.sys.some(x => x.id === sys.
 function sysPods(sys){
   const out = [], seen = new Set();
   sys.wells.forEach(w => { const o = w._ose; if(o && !seen.has(o.pod)){ seen.add(o.pod); out.push(Object.assign({}, o, {_how: 'well', _well: w.name})); } });
-  (podIndex().extra.get(sys.id) || []).forEach(o => { if(!seen.has(o.pod)){ seen.add(o.pod); out.push(o); } });
+  // tools/build_water_systems.py applies the same rule and writes sys.pods. Prefer it where a rebuild has produced it, so the
+  // page, the CSVs the build writes and check_data.py cannot drift apart; fall back to working it out here otherwise.
+  const built = sys.pods;
+  (built || podIndex().extra.get(sys.id) || []).forEach(o => {
+    if(!seen.has(o.pod)){ seen.add(o.pod); out.push(Object.assign({}, o, {_how: 'owner', _well: o._well || null})); } });
   return out;
 }
 function pumpingOf(sys, cy){
@@ -2075,7 +2079,7 @@ async function renderRcac(sys){
       .filter(x => x.length > 3 && !RCAC_STOP.has(x)); return w.length && !w.some(x => nmedWords.has(x)); });
     if(hit.length){
       parts.push(`<div class="find">${tx(`RCAC lists this system in <b>${hit.map(h => esc(h.group)).join('</b>, <b>')}</b>, ${hit.length === 1 ? 'a regionalization effort' : 'regionalization efforts'} it maps in New Mexico. Regionalization is systems joining up to share an operator, a source, billing or a board.`)}</div>`);
-      odd.forEach(h => parts.push(`<p class="hint">${tx(`RCAC labels that effort's system <b>${esc(h.PublicSyst)}</b>. NMED, which issues the ID, records ${esc(sys.id)} as <b>${esc(sys.name)}</b>, and that is the name used throughout this tool. Treat RCAC's as its own label for the effort, and check the ID before relying on the link.`)}</p>`));
+      odd.forEach(h => parts.push(`<p class="hint">${tx(`RCAC labels that effort's system <b>${esc(h.PublicSyst)}</b>, but the ID on its record, ${esc(sys.id)}, is <b>${esc(sys.name)}</b>. NMED issues the ID and the name together, so NMED's is the name here and RCAC's record points at a different system from the one it names.`)}</p>`));
     } else {
       parts.push(`<p class="hint">${tx(`This system is not in RCAC's New Mexico regionalization layers (${idx.groups} efforts mapped). That means only that RCAC has not mapped it, not that joining up is off the table.`)}</p>`);
     }

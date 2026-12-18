@@ -250,6 +250,40 @@ def main():
             cands.sort(key=lambda c: (-(c['owner_match'] + c['depth_match']), c['m']))
             if cands: w['cand'] = cands
 
+    # ---- pumping belongs to the system OSE records it under, not to one POD per supply well
+    # OSE meters points of diversion, not NMED's supply wells, and a system usually has more PODs than NMED lists wells: a
+    # replacement well beside the old one, a second POD on one right, a well NMED never listed. Matching one POD per supply well
+    # leaves the rest counted for nobody. A POD is this system's when OSE's own owner field names it. Where two systems' names
+    # fit one owner string equally well, neither takes it - it is recorded as a tie for review, because guessing would move one
+    # real system's water to another. js/app.js applies the same rule at run time and prefers s['pods'] when it is here.
+    def assign_pods_by_owner(S):
+        pods = {}
+        for s in S:
+            st = tokens(s['name'])
+            for w in s['wells']:
+                for o, conf in [(w.get('ose'), True)] + [(c, False) for c in w.get('cand') or []]:
+                    if not o: continue
+                    e = pods.setdefault(o['pod'], {'o': o, 'claims': []})
+                    if len(o.get('pump') or []) > len(e['o'].get('pump') or []): e['o'] = o
+                    e['claims'].append((s, len(st & tokens(o.get('owner'))), conf))
+        extra, ties = 0, []
+        for pid, e in sorted(pods.items()):
+            if not (e['o'].get('pump')): continue          # no meter record: nothing to count
+            if any(c[2] for c in e['claims']): continue    # already counted through a supply well
+            own = [c for c in e['claims'] if c[1] > 0]
+            if not own: continue                           # OSE's owner does not name any system here
+            top = max(c[1] for c in own)
+            best = [c for c in own if c[1] == top]
+            ids = sorted({c[0]['id'] for c in best})
+            if len(ids) > 1:
+                ties.append({'pod': pid, 'owner': e['o'].get('owner') or '', 'systems': ids})
+                continue
+            o = dict(e['o']); o['how'] = 'owner'
+            best[0][0].setdefault('pods', []).append(o); extra += 1
+        return extra, ties
+    extra_pods, pod_ties = assign_pods_by_owner(list(systems.values()))
+    print(f'  {extra_pods} metered OSE records counted from the owner name; {len(pod_ties)} left as ties for review')
+
     # ---- water-level wells (Weaver): the system's own (within OWN_M of a source, or the NMBGMR network well with the source's
     # OSE well ID) and nearby wells within NEAR_MI miles
     print('Water-level wells (NM Unified Water Data API)…')
@@ -267,6 +301,56 @@ def main():
             p = f['properties']; trends[(p['source'], str(p['id']))] = p
     except Exception as e:
         print('  trends failed:', e, file=sys.stderr); problems.append(f'water-level trends: {e}')
+    # ---- NMBGMR's own wells (Ocotillo), which Weaver has not taken in yet
+    # Weaver is the integrated API; Ocotillo is NMBGMR's own database, one of the things Weaver integrates, and it runs ahead.
+    # A well the Bureau holds that Weaver has not ingested is missing from Weaver's summary entirely, so it is added here in the
+    # same shape and everything downstream - the twin merge, the grid, own/near, the keep list - treats it like any other well.
+    # Two things about this API, both of which look like faults if you don't know them:
+    #   manual_waterlevels is an OGC API - EDR collection, so it answers /locations, NOT /items (/items returns 400
+    #   "Invalid provider type"); and that locations list ignores limit and offset and returns all of them at once. Every other
+    #   Ocotillo collection is an ordinary feature collection whose limit is 1000 - over it, 400 "Limit of 1000 exceeded".
+    print("NMBGMR's own wells (Ocotillo)…")
+    OCO = 'https://ocotillo-api.newmexicowaterdata.org/ogcapi/collections'
+    def oco_paged(coll):
+        out, off = [], 0
+        while True:
+            j = get_json(f'{OCO}/{coll}/items', {'f': 'json', 'limit': 1000, 'offset': off})
+            fs = j.get('features', []); out += fs
+            if len(fs) < 1000: return out
+            off += len(fs)
+    try:
+        locs = get_json(f'{OCO}/manual_waterlevels/locations', {'f': 'json'}).get('features', [])
+        chartable = {str((f.get('properties') or {}).get('name') or '').strip().upper() for f in locs}
+        chartable.discard('')
+        oco_sum = oco_paged('water_well_summary')
+        oco_tr = {f.get('id'): (f.get('properties') or {}) for f in oco_paged('depth_to_water_trend_wells')}
+        have = {str(p['id']).strip().upper() for f in wls for p in [f['properties']] if p.get('source') == 'NMBGMR'}
+        added, skipped_nochart = 0, 0
+        for f in oco_sum:
+            q, g = f.get('properties') or {}, f.get('geometry') or {}
+            nm = str(q.get('name') or '').strip()
+            if not nm or nm.upper() in have: continue
+            if nm.upper() not in chartable:
+                # water_well_summary holds more wells than manual_waterlevels has locations; those extra ones would carry a
+                # reading count and then chart nothing, because the count is of a level that is not a manual one.
+                skipped_nochart += 1; continue
+            if g.get('type') != 'Point': continue
+            t = oco_tr.get(f.get('id')) or {}
+            n = int(q.get('total_water_levels') or t.get('record_count') or 0)
+            if not n: continue
+            wls.append({'properties': {'source': 'NMBGMR/Ocotillo', 'id': nm, 'name': nm,
+                                       'well_depth': num(q.get('well_depth')), 'nrecords': n,
+                                       'earliest_date': str(t.get('first_observation_datetime') or '')[:10],
+                                       'latest_date': str(t.get('last_observation_datetime') or q.get('last_water_level_datetime') or '')[:10]},
+                        'geometry': g})
+            sl = t.get('slope_ft_per_year', q.get('water_level_trend_ft_per_year'))
+            trends[('NMBGMR/Ocotillo', nm)] = {'slope_per_year': None if sl is None else float(sl),
+                                               'trend_category': t.get('trend_category') or '', 'mk_p_value': None}
+            have.add(nm.upper()); added += 1
+        print(f'  {added} wells NMBGMR has that Weaver has not; {skipped_nochart} left out because their readings cannot be fetched')
+    except Exception as e:
+        print('  Ocotillo wells failed:', e, file=sys.stderr); problems.append(f"NMBGMR's own wells (Ocotillo): {e}")
+
     WL, wl_idx, grid = [], {}, {}
     for f in wls:
         p, g = f['properties'], f.get('geometry') or {}
@@ -410,6 +494,7 @@ def counts(D):
     S = D['systems']
     return {'systems': len(S), 'supply wells': sum(len(s['wells']) for s in S),
             'matched OSE records': sum(1 for s in S for w in s['wells'] if w.get('ose')),
+            'OSE records counted from the owner name': sum(len(s.get('pods') or []) for s in S),
             'records with metered pumping': sum(1 for s in S for w in s['wells'] if (w.get('ose') or {}).get('pump')),
             'water-level wells': len(D['wl']), 'service areas': sum(1 for s in S if s.get('area')),
             'systems placed in a HUC-10': sum(1 for s in S if s.get('huc10'))}
